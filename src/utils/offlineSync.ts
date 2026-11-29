@@ -4,12 +4,88 @@ export interface PendingSyncItem {
   id: string;
   action: 'upsert' | 'delete';
   customer?: Customer;
+  sms?: string;
   timestamp: number;
 }
 
 const SYNC_QUEUE_STORAGE_KEY = 'billOfflineSyncQueue';
 const LAST_SYNC_TIME_KEY = 'billLastCloudSyncTime';
 const AUTO_CLOUD_BACKUP_KEY = 'biddut_bill_auto_cloud_backup';
+const DELETED_TOMBSTONES_KEY = 'biddut_deleted_tombstones';
+
+function normSyncId(raw: string | number): string {
+  return String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+}
+
+export function loadDeletedTombstones(scopeKey: string = 'guest'): Set<string> {
+  if (typeof localStorage === 'undefined') return new Set();
+  try {
+    const raw = localStorage.getItem(`${DELETED_TOMBSTONES_KEY}_${scopeKey}`);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.map((x) => String(x)));
+    }
+  } catch {
+    // ignore
+  }
+  return new Set();
+}
+
+function saveDeletedTombstones(set: Set<string>, scopeKey: string = 'guest'): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const arr = Array.from(set).slice(-500);
+    localStorage.setItem(`${DELETED_TOMBSTONES_KEY}_${scopeKey}`, JSON.stringify(arr));
+  } catch {
+    // ignore
+  }
+}
+
+export function recordCustomerDeletedTombstone(
+  id: string | number,
+  sms?: string,
+  scopeKey: string = 'guest'
+): void {
+  const set = loadDeletedTombstones(scopeKey);
+  const rawId = String(id || '').trim();
+  const safeId = normSyncId(rawId);
+  if (rawId) set.add(`id:${rawId}`);
+  if (safeId) set.add(`id:${safeId}`);
+  const cleanSms = String(sms || '').trim();
+  if (cleanSms) set.add(`sms:${cleanSms}`);
+  saveDeletedTombstones(set, scopeKey);
+}
+
+export function clearCustomerDeletedTombstone(
+  id: string | number,
+  sms?: string,
+  scopeKey: string = 'guest'
+): void {
+  const set = loadDeletedTombstones(scopeKey);
+  if (set.size === 0) return;
+  const rawId = String(id || '').trim();
+  const safeId = normSyncId(rawId);
+  set.delete(`id:${rawId}`);
+  set.delete(`id:${safeId}`);
+  const cleanSms = String(sms || '').trim();
+  if (cleanSms) set.delete(`sms:${cleanSms}`);
+  saveDeletedTombstones(set, scopeKey);
+}
+
+export function isCustomerTombstoned(
+  c: { id?: string | number; sms?: string },
+  tombstones: Set<string>
+): boolean {
+  if (tombstones.size === 0) return false;
+  const rawId = String(c.id || '').trim();
+  const safeId = normSyncId(rawId);
+  if (rawId && tombstones.has(`id:${rawId}`)) return true;
+  if (safeId && tombstones.has(`id:${safeId}`)) return true;
+  const cleanSms = String(c.sms || '').trim();
+  if (cleanSms && tombstones.has(`sms:${cleanSms}`)) return true;
+  return false;
+}
 
 /**
  * Pure helper to merge a new mutation (upsert or delete) into an existing pending sync queue.
@@ -20,7 +96,11 @@ export function enqueueSyncMutation(
   item: PendingSyncItem
 ): PendingSyncItem[] {
   const targetId = String(item.id);
-  const filtered = queue.filter((q) => String(q.id) !== targetId);
+  const targetSafe = normSyncId(targetId);
+  const filtered = queue.filter((q) => {
+    const qId = String(q.id);
+    return qId !== targetId && normSyncId(qId) !== targetSafe;
+  });
   return [...filtered, { ...item, id: targetId }];
 }
 
@@ -35,8 +115,10 @@ export function dequeueSyncMutation(
   completedTimestamp?: number
 ): PendingSyncItem[] {
   const targetId = String(id);
+  const targetSafe = normSyncId(targetId);
   return queue.filter((q) => {
-    if (String(q.id) !== targetId) return true;
+    const qId = String(q.id);
+    if (qId !== targetId && normSyncId(qId) !== targetSafe) return true;
     if (completedTimestamp !== undefined && q.timestamp > completedTimestamp) {
       return true;
     }
@@ -52,45 +134,73 @@ export function dequeueSyncMutation(
 export function reconcileCloudWithPendingQueue(
   cloudCustomers: Customer[],
   localCustomers: Customer[],
-  pendingQueue: PendingSyncItem[]
+  pendingQueue: PendingSyncItem[],
+  tombstones?: Set<string>
 ): Customer[] {
   if (cloudCustomers.length === 0 && localCustomers.length > 0 && pendingQueue.length === 0) {
-    return localCustomers;
+    return tombstones && tombstones.size > 0
+      ? localCustomers.filter((c) => !isCustomerTombstoned(c, tombstones))
+      : localCustomers;
   }
 
-  const deletedIds = new Set(
-    pendingQueue.filter((q) => q.action === 'delete').map((q) => String(q.id))
-  );
+  const deletedIds = new Set<string>();
+  const deletedSms = new Set<string>();
+  for (const q of pendingQueue) {
+    if (q.action === 'delete') {
+      deletedIds.add(String(q.id));
+      deletedIds.add(normSyncId(q.id));
+      if (q.sms) deletedSms.add(String(q.sms).trim());
+    }
+  }
+
   const upsertsMap = new Map<string, Customer>();
   for (const q of pendingQueue) {
     if (q.action === 'upsert' && q.customer) {
       upsertsMap.set(String(q.id), q.customer);
+      upsertsMap.set(normSyncId(q.id), q.customer);
     }
   }
+
+  const isDeleted = (c: Customer): boolean => {
+    const rawId = String(c.id);
+    const safeId = normSyncId(rawId);
+    if (deletedIds.has(rawId) || deletedIds.has(safeId)) return true;
+    const cSms = String(c.sms || '').trim();
+    if (cSms && deletedSms.has(cSms)) return true;
+    if (tombstones && isCustomerTombstoned(c, tombstones)) return true;
+    return false;
+  };
 
   const result: Customer[] = [];
-  const seenIds = new Set<string>();
+  const seenSafeIds = new Set<string>();
 
   // 1. Apply pending new/updated items first so recently added offline items stay at top
-  for (const [idStr, cust] of upsertsMap.entries()) {
-    const existsInCloud = cloudCustomers.some((c) => String(c.id) === idStr);
-    if (!existsInCloud && !deletedIds.has(idStr)) {
-      result.push(cust);
-      seenIds.add(idStr);
+  for (const q of pendingQueue) {
+    if (q.action === 'upsert' && q.customer) {
+      const safeId = normSyncId(q.id);
+      const existsInCloud = cloudCustomers.some(
+        (c) => String(c.id) === String(q.id) || normSyncId(c.id) === safeId
+      );
+      if (!existsInCloud && !isDeleted(q.customer) && !seenSafeIds.has(safeId)) {
+        result.push(q.customer);
+        seenSafeIds.add(safeId);
+      }
     }
   }
 
-  // 2. Process cloud customers, overriding with pending upserts and skipping pending deletes
+  // 2. Process cloud customers, overriding with pending upserts and skipping pending/tombstoned deletes
   for (const cloudCust of cloudCustomers) {
-    const idStr = String(cloudCust.id);
-    if (deletedIds.has(idStr) || seenIds.has(idStr)) continue;
+    const rawId = String(cloudCust.id);
+    const safeId = normSyncId(rawId);
+    if (isDeleted(cloudCust) || seenSafeIds.has(safeId)) continue;
 
-    if (upsertsMap.has(idStr)) {
-      result.push(upsertsMap.get(idStr)!);
+    const override = upsertsMap.get(rawId) || upsertsMap.get(safeId);
+    if (override) {
+      result.push(override);
     } else {
       result.push(cloudCust);
     }
-    seenIds.add(idStr);
+    seenSafeIds.add(safeId);
   }
 
   return result;

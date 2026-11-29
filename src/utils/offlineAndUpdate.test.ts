@@ -332,7 +332,7 @@ test('20-day post-dueDate cycle keeps customer Paid until 20 days after dueDate,
 
   const paidBanner = getCountdownStatus(cust15.dueDate, true, new Date(2026, 11, 1, 10, 0, 0));
   assert.equal(paidBanner?.type, 'paid');
-  assert.ok(paidBanner?.message.includes('৫ ডিসেম্বর'));
+  assert.equal(paidBanner?.message, '১৫ তারিখ · বিল পরিশোধিত');
 
   // Exactly 20 days after Nov 15 -> Dec 5 00:00:00 -> becomes বকেয়া again!
   assert.equal(getActiveBillCycleKey('15', new Date(2026, 11, 5, 0, 0, 0)), '2026-12');
@@ -356,8 +356,50 @@ test('20-day post-dueDate cycle keeps customer Paid until 20 days after dueDate,
   assert.ok(compareCycleKeys('2026-10', '2026-9') > 0);
 });
 
-test('sanitizeFirestoreDocId and buildUserCustomerPayload produce valid Firestore documents', async () => {
-  const { sanitizeFirestoreDocId, buildUserCustomerPayload } = await import('./accountUnifier');
+test('sanitizeFirestoreDocId, normalizeDocToCustomer, and tombstones prevent deleted customer resurrection', async () => {
+  const { sanitizeFirestoreDocId, buildUserCustomerPayload, normalizeDocToCustomer } =
+    await import('./accountUnifier');
+  const {
+    recordCustomerDeletedTombstone,
+    clearCustomerDeletedTombstone,
+    loadDeletedTombstones,
+    reconcileCloudWithPendingQueue,
+  } = await import('./offlineSync');
+
+  const mockStorage: Record<string, string> = {};
+  (globalThis as any).localStorage = {
+    getItem: (k: string) => mockStorage[k] || null,
+    setItem: (k: string, v: string) => {
+      mockStorage[k] = v;
+    },
+    removeItem: (k: string) => {
+      delete mockStorage[k];
+    },
+  };
+
+  // Exact doc ID preserved (never truncated by parseFloat!)
+  const normCust = normalizeDocToCustomer(
+    { id: '3f2504e0_abc', name: 'করিম মিয়া', sms: '1039998887776', dueDate: '15' },
+    '3f2504e0_abc',
+    'uid_1'
+  );
+  assert.equal(normCust?.id, '3f2504e0_abc');
+
+  // Recording delete tombstone prevents stale cloud snapshot from restoring deleted customer
+  recordCustomerDeletedTombstone('3f2504e0_abc', '1039998887776', 'test_scope');
+  const tombstones = loadDeletedTombstones('test_scope');
+  const afterDelete = reconcileCloudWithPendingQueue([normCust!], [], [], tombstones);
+  assert.equal(afterDelete.length, 0);
+
+  // Re-adding clears tombstone cleanly
+  clearCustomerDeletedTombstone('3f2504e0_abc', '1039998887776', 'test_scope');
+  const afterReAdd = reconcileCloudWithPendingQueue(
+    [normCust!],
+    [],
+    [],
+    loadDeletedTombstones('test_scope')
+  );
+  assert.equal(afterReAdd.length, 1);
 
   assert.equal(sanitizeFirestoreDocId('17312345.67'), '17312345_67');
   const payload = buildUserCustomerPayload(

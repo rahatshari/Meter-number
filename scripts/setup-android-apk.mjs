@@ -120,13 +120,13 @@ if (fs.existsSync(sourceIcon) && fs.existsSync(resDir)) {
     fs.copyFileSync(foregroundIcon, path.join(dirPath, 'ic_launcher_foreground.png'));
   }
 
-  // Update adaptive icon background color to clean white (#FFFFFF) matching the logo
+  // Update adaptive icon background color to royal indigo (#23309E) matching the modern APK logo
   const valuesDir = path.join(resDir, 'values');
   fs.mkdirSync(valuesDir, { recursive: true });
   const bgXmlPath = path.join(valuesDir, 'ic_launcher_background.xml');
   const bgXmlContent = `<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#FFFFFF</color>
+    <color name="ic_launcher_background">#23309E</color>
 </resources>
 `;
   fs.writeFileSync(bgXmlPath, bgXmlContent, 'utf8');

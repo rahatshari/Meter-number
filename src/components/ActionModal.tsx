@@ -26,22 +26,23 @@ export const ActionModal: React.FC<ActionModalProps> = ({
       <div className="md3-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="md3-drag-handle" />
 
-        <div style={{ textAlign: 'center', marginBottom: '18px' }}>
-          <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }}>
+        <div style={{ textAlign: 'center', marginBottom: '22px' }}>
+          <h3 style={{ margin: 0, fontSize: '21px', fontWeight: 800, color: 'var(--md-sys-color-on-surface)' }}>
             {customer.name}
           </h3>
-          <p style={{ margin: '4px 0 0', fontSize: '12.5px', color: 'var(--md-sys-color-on-surface-variant)' }}>
+          <p style={{ margin: '6px 0 0', fontSize: '14px', fontWeight: 600, color: 'var(--md-sys-color-on-surface-variant)' }}>
             SMS অ্যাকাউন্ট: {customer.sms}
           </p>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          {/* Payment Toggle */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <button
             type="button"
             className={isPaid ? 'md3-btn-outlined' : 'md3-btn-filled'}
             style={{
-              backgroundColor: isPaid ? 'transparent' : 'var(--md-sys-color-success)',
+              minHeight: '54px',
+              fontSize: '16px',
+              backgroundColor: isPaid ? 'var(--md-sys-color-warning-container)' : 'var(--md-sys-color-success)',
               color: isPaid ? 'var(--md-sys-color-warning)' : 'var(--md-sys-color-on-success)',
               borderColor: isPaid ? 'var(--md-sys-color-warning)' : 'transparent',
             }}
@@ -50,13 +51,13 @@ export const ActionModal: React.FC<ActionModalProps> = ({
               onClose();
             }}
           >
-            {isPaid ? '❌ আনপেইড মার্ক করুন' : '✅ বিল পরিশোধিত (Success)'}
+            {isPaid ? '↩️ বকেয়া মার্ক করুন' : '✅ বিল পরিশোধিত মার্ক করুন'}
           </button>
 
-          {/* Edit */}
           <button
             type="button"
             className="md3-btn-tonal"
+            style={{ minHeight: '54px', fontSize: '16px' }}
             onClick={() => {
               onEdit(customer);
               onClose();
@@ -65,23 +66,27 @@ export const ActionModal: React.FC<ActionModalProps> = ({
             ✏️ তথ্য সম্পাদনা করুন
           </button>
 
-          {/* Delete */}
           <button
             type="button"
             className="md3-btn-outlined md3-btn-danger"
+            style={{ minHeight: '54px', fontSize: '16px' }}
             onClick={() => {
-              onDelete(customer);
+              const target = customer;
               onClose();
+              onDelete(target);
             }}
           >
             🗑️ গ্রাহকের তথ্য মুছে ফেলুন
           </button>
 
-          {/* Cancel */}
           <button
             type="button"
             className="md3-btn-outlined"
-            style={{ borderColor: 'transparent', color: 'var(--md-sys-color-on-surface-variant)', marginTop: '4px' }}
+            style={{
+              borderColor: 'transparent',
+              color: 'var(--md-sys-color-on-surface-variant)',
+              marginTop: '2px',
+            }}
             onClick={onClose}
           >
             বাতিল

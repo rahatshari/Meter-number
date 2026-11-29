@@ -178,12 +178,10 @@ export function getCountdownStatus(
   const dueDayBn = toBengaliNum(cycle.dueDayNum);
 
   if (isPaid) {
-    const reopenDayBn = toBengaliNum(cycle.reopenDate.getDate());
-    const reopenMonthBn = BN_MONTHS[cycle.reopenDate.getMonth()];
     return {
       type: 'paid',
       dueDayBn,
-      message: `${dueDayBn} তারিখ · পরিশোধিত (${reopenDayBn} ${reopenMonthBn} আবার বকেয়া উঠবে)`,
+      message: `${dueDayBn} তারিখ · বিল পরিশোধিত`,
     };
   }
 

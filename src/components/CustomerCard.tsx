@@ -58,7 +58,7 @@ export const CustomerCard: React.FC<CustomerCardProps> = ({
     <div
       className="md3-card md3-card-interactive"
       style={{
-        borderColor: isPaid ? 'rgba(5, 150, 105, 0.35)' : 'var(--md-sys-color-outline-variant)',
+        borderColor: isPaid ? 'rgba(4, 120, 87, 0.32)' : 'var(--md-sys-color-outline-variant)',
       }}
       onClick={() => onSelect(customer)}
       onMouseDown={startPress}
@@ -68,41 +68,65 @@ export const CustomerCard: React.FC<CustomerCardProps> = ({
       onTouchEnd={cancelPress}
       onTouchMove={cancelPress}
     >
-      {/* Header: Serial & Name */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px', gap: '8px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+      {/* Header: Large Serial Badge, Bold Name & Status Pill */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          marginBottom: '14px',
+          gap: '10px',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
           <div
             style={{
-              width: '28px',
-              height: '28px',
-              borderRadius: '8px',
+              width: '38px',
+              height: '38px',
+              borderRadius: '13px',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              fontSize: '13px',
-              fontWeight: 700,
-              backgroundColor: isPaid ? 'var(--md-sys-color-success-container)' : 'var(--md-sys-color-primary-container)',
-              color: isPaid ? 'var(--md-sys-color-success)' : 'var(--md-sys-color-primary)',
+              fontSize: '16px',
+              fontWeight: 800,
+              backgroundColor: isPaid
+                ? 'var(--md-sys-color-success-container)'
+                : 'var(--md-sys-color-primary-container)',
+              color: isPaid
+                ? 'var(--md-sys-color-success)'
+                : 'var(--md-sys-color-on-primary-container)',
               flexShrink: 0,
             }}
             className="tabular"
           >
             {isPaid ? '✓' : toBengaliNum(index + 1)}
           </div>
-          <div style={{ fontSize: '16.5px', fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }} className="truncate">
+          <div
+            style={{
+              fontSize: '19px',
+              fontWeight: 800,
+              color: 'var(--md-sys-color-on-surface)',
+              lineHeight: 1.3,
+            }}
+            className="truncate"
+          >
             {customer.name}
           </div>
         </div>
 
-        {/* Status Chip */}
+        {/* Status Pill */}
         <span
           style={{
-            fontSize: '11px',
-            fontWeight: 700,
-            padding: '3px 8px',
-            borderRadius: '12px',
-            backgroundColor: isPaid ? 'var(--md-sys-color-success-container)' : 'var(--md-sys-color-warning-container)',
-            color: isPaid ? 'var(--md-sys-color-success)' : 'var(--md-sys-color-warning)',
+            fontSize: '13px',
+            fontWeight: 800,
+            padding: '6px 14px',
+            borderRadius: '9999px',
+            backgroundColor: isPaid
+              ? 'var(--md-sys-color-success-container)'
+              : 'var(--md-sys-color-warning-container)',
+            color: isPaid
+              ? 'var(--md-sys-color-success)'
+              : 'var(--md-sys-color-warning)',
             flexShrink: 0,
           }}
         >
@@ -113,44 +137,43 @@ export const CustomerCard: React.FC<CustomerCardProps> = ({
       {/* Details (Father, Mother, Address) */}
       <div
         style={{
-          fontSize: '12.5px',
+          fontSize: '14.5px',
           color: 'var(--md-sys-color-on-surface-variant)',
           backgroundColor: 'var(--md-sys-color-surface-dim)',
-          padding: '8px 12px',
-          borderRadius: '10px',
-          marginBottom: '10px',
-          lineHeight: 1.6,
-          border: '1px solid var(--md-sys-color-outline-variant)',
+          padding: '12px 16px',
+          borderRadius: '18px',
+          marginBottom: '12px',
+          lineHeight: 1.65,
         }}
       >
-        <div style={{ display: 'flex', gap: '6px' }}>
-          <strong style={{ color: 'var(--md-sys-color-on-surface)', minWidth: '42px' }}>পিতা:</strong>
+        <div style={{ display: 'flex', gap: '8px' }}>
+          <strong style={{ color: 'var(--md-sys-color-on-surface)', minWidth: '50px' }}>পিতা:</strong>
           <span>{customer.father || '-'}</span>
         </div>
         {customer.mother && (
-          <div style={{ display: 'flex', gap: '6px' }}>
-            <strong style={{ color: 'var(--md-sys-color-on-surface)', minWidth: '42px' }}>মাতা:</strong>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <strong style={{ color: 'var(--md-sys-color-on-surface)', minWidth: '50px' }}>মাতা:</strong>
             <span>{customer.mother}</span>
           </div>
         )}
-        <div style={{ display: 'flex', gap: '6px' }}>
-          <strong style={{ color: 'var(--md-sys-color-on-surface)', minWidth: '42px' }}>ঠিকানা:</strong>
+        <div style={{ display: 'flex', gap: '8px' }}>
+          <strong style={{ color: 'var(--md-sys-color-on-surface)', minWidth: '50px' }}>ঠিকানা:</strong>
           <span>{customer.address || '-'}</span>
         </div>
       </div>
 
-      {/* Material 3 Due Countdown Banner */}
+      {/* Material You Due Countdown / Paid Pill Banner */}
       {countdown && (
         <div
           style={{
-            padding: '8px 12px',
-            borderRadius: '10px',
-            fontSize: '12px',
-            fontWeight: 600,
+            padding: '10px 16px',
+            borderRadius: '16px',
+            fontSize: '14px',
+            fontWeight: 700,
             display: 'flex',
             alignItems: 'center',
             gap: '8px',
-            marginBottom: '10px',
+            marginBottom: '12px',
             backgroundColor:
               countdown.type === 'paid'
                 ? 'var(--md-sys-color-success-container)'
@@ -158,7 +181,7 @@ export const CustomerCard: React.FC<CustomerCardProps> = ({
                 ? 'var(--md-sys-color-error-container)'
                 : countdown.type === 'warning'
                 ? 'var(--md-sys-color-warning-container)'
-                : 'var(--md-sys-color-success-container)',
+                : 'var(--md-sys-color-primary-container)',
             color:
               countdown.type === 'paid'
                 ? 'var(--md-sys-color-on-success-container)'
@@ -166,10 +189,10 @@ export const CustomerCard: React.FC<CustomerCardProps> = ({
                 ? 'var(--md-sys-color-error)'
                 : countdown.type === 'warning'
                 ? 'var(--md-sys-color-warning)'
-                : 'var(--md-sys-color-success)',
+                : 'var(--md-sys-color-on-primary-container)',
           }}
         >
-          <span>
+          <span style={{ fontSize: '16px' }}>
             {countdown.type === 'paid' && '✓'}
             {countdown.type === 'over' && '⚠️'}
             {countdown.type === 'warning' && '⏳'}
@@ -179,42 +202,46 @@ export const CustomerCard: React.FC<CustomerCardProps> = ({
         </div>
       )}
 
-      {/* 1-Tap Copy Rows */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+      {/* Large Material You 1-Tap Copy Tiles */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
         {/* Mobile Row */}
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: '7px 10px',
-            borderRadius: '8px',
-            backgroundColor: 'var(--md-sys-color-surface)',
-            border: '1px solid var(--md-sys-color-outline-variant)',
+            padding: '11px 14px',
+            borderRadius: '18px',
+            backgroundColor: 'var(--md-sys-color-surface-container-high)',
           }}
           onClick={(e) => e.stopPropagation()}
         >
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: '10.5px', color: 'var(--md-sys-color-on-surface-variant)', fontWeight: 600 }}>
+            <div style={{ fontSize: '12px', color: 'var(--md-sys-color-on-surface-variant)', fontWeight: 700 }}>
               মোবাইল নম্বর
             </div>
-            <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }} className="tabular truncate">
+            <div style={{ fontSize: '16.5px', fontWeight: 800, color: 'var(--md-sys-color-on-surface)', marginTop: '1px' }} className="tabular truncate">
               {customer.mobile || 'দেওয়া নেই'}
             </div>
           </div>
           <button
             type="button"
             className="md3-icon-btn"
-            style={{ width: '32px', height: '32px', borderRadius: '8px' }}
+            style={{
+              width: '42px',
+              height: '42px',
+              borderRadius: '14px',
+              backgroundColor: 'var(--md-sys-color-surface-container)',
+            }}
             onClick={handleCopyMobile}
             title="মোবাইল নম্বর কপি করুন"
           >
             {copiedMobile ? (
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--md-sys-color-success)" strokeWidth="2.5">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--md-sys-color-success)" strokeWidth="2.6">
                 <polyline points="20 6 9 17 4 12" />
               </svg>
             ) : (
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
                 <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
               </svg>
@@ -228,34 +255,38 @@ export const CustomerCard: React.FC<CustomerCardProps> = ({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: '7px 10px',
-            borderRadius: '8px',
-            backgroundColor: 'var(--md-sys-color-surface)',
-            border: '1px solid var(--md-sys-color-outline-variant)',
+            padding: '11px 14px',
+            borderRadius: '18px',
+            backgroundColor: 'var(--md-sys-color-surface-container-high)',
           }}
           onClick={(e) => e.stopPropagation()}
         >
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: '10.5px', color: 'var(--md-sys-color-on-surface-variant)', fontWeight: 600 }}>
+            <div style={{ fontSize: '12px', color: 'var(--md-sys-color-on-surface-variant)', fontWeight: 700 }}>
               SMS অ্যাকাউন্ট / মিটার (১৩ ডিজিট)
             </div>
-            <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }} className="tabular truncate">
+            <div style={{ fontSize: '16.5px', fontWeight: 800, color: 'var(--md-sys-color-on-surface)', marginTop: '1px' }} className="tabular truncate">
               {customer.sms}
             </div>
           </div>
           <button
             type="button"
             className="md3-icon-btn"
-            style={{ width: '32px', height: '32px', borderRadius: '8px' }}
+            style={{
+              width: '42px',
+              height: '42px',
+              borderRadius: '14px',
+              backgroundColor: 'var(--md-sys-color-surface-container)',
+            }}
             onClick={handleCopySms}
             title="SMS অ্যাকাউন্ট কপি করুন"
           >
             {copiedSms ? (
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--md-sys-color-success)" strokeWidth="2.5">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--md-sys-color-success)" strokeWidth="2.6">
                 <polyline points="20 6 9 17 4 12" />
               </svg>
             ) : (
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
                 <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
               </svg>

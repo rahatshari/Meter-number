@@ -24,7 +24,6 @@ export const DuesView: React.FC<DuesViewProps> = ({
 }) => {
   const [selectedDate, setSelectedDate] = useState<string>('All');
 
-  // Filter only unpaid customers
   const unpaidCustomers = customers.filter((c) => !isCustomerPaidThisMonth(c));
 
   const filteredUnpaid = unpaidCustomers.filter((c) => {
@@ -57,26 +56,24 @@ export const DuesView: React.FC<DuesViewProps> = ({
   };
 
   return (
-    <div style={{ paddingBottom: '96px' }}>
-      {/* Header card with summary & WhatsApp Copy trigger */}
+    <div style={{ paddingBottom: '112px' }}>
+      {/* Material You Tonal Hero Card */}
       <div
         className="md3-card"
         style={{
-          background: 'linear-gradient(135deg, var(--md-sys-color-warning-container), var(--md-sys-color-surface-container))',
-          borderColor: 'var(--md-sys-color-warning)',
-          marginBottom: '16px',
+          backgroundColor: 'var(--md-sys-color-warning-container)',
+          border: 'none',
+          marginBottom: '18px',
+          padding: '22px 20px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
           <div>
-            <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--md-sys-color-warning)' }}>
+            <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--md-sys-color-on-warning-container)' }}>
               বকেয়া বিলের খাতা
             </div>
-            <div style={{ fontSize: '22px', fontWeight: 700, color: 'var(--md-sys-color-on-surface)', marginTop: '2px' }} className="tabular">
+            <div style={{ fontSize: '30px', fontWeight: 800, color: 'var(--md-sys-color-on-warning-container)', marginTop: '2px', lineHeight: 1.2 }} className="tabular">
               {toBengaliNum(unpaidCustomers.length)} জন বকেয়া
-            </div>
-            <div style={{ fontSize: '12px', color: 'var(--md-sys-color-on-surface-variant)', marginTop: '2px' }}>
-              লাস্ট ডেটের ২০ দিন পর স্বয়ংক্রিয়ভাবে নতুন বকেয়া যুক্ত হয়।
             </div>
           </div>
 
@@ -85,25 +82,25 @@ export const DuesView: React.FC<DuesViewProps> = ({
             className="md3-btn-filled"
             style={{
               width: 'auto',
-              padding: '8px 14px',
-              fontSize: '12.5px',
+              minHeight: '46px',
+              padding: '10px 18px',
+              fontSize: '14px',
               backgroundColor: 'var(--md-sys-color-warning)',
               color: 'var(--md-sys-color-on-warning)',
-              boxShadow: 'var(--md-elevation-1)',
             }}
             onClick={handleCopyUnpaidWhatsApp}
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3">
               <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
               <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
             </svg>
-            বকেয়া সামারি কপি
+            সামারি কপি
           </button>
         </div>
       </div>
 
-      {/* Date Filter Chips for Dues */}
-      <div className="md3-chip-bar" style={{ marginBottom: '14px' }}>
+      {/* Date Filter Chips */}
+      <div className="md3-chip-bar" style={{ marginBottom: '16px' }}>
         <button
           type="button"
           className={`md3-chip ${selectedDate === 'All' ? 'active' : ''}`}
@@ -130,23 +127,22 @@ export const DuesView: React.FC<DuesViewProps> = ({
         })}
       </div>
 
-      {/* Unpaid List or All Paid Empty State */}
       {filteredUnpaid.length === 0 ? (
         <div
           style={{
             textAlign: 'center',
-            padding: '48px 16px',
+            padding: '50px 20px',
             backgroundColor: 'var(--md-sys-color-surface-container)',
             borderRadius: 'var(--md-shape-corner-lg)',
             border: '1px solid var(--md-sys-color-outline-variant)',
             color: 'var(--md-sys-color-on-surface-variant)',
           }}
         >
-          <div style={{ fontSize: '40px', marginBottom: '10px' }}>🎉</div>
-          <div style={{ fontSize: '17px', fontWeight: 700, color: 'var(--md-sys-color-success)' }}>
+          <div style={{ fontSize: '46px', marginBottom: '12px' }}>🎉</div>
+          <div style={{ fontSize: '19px', fontWeight: 800, color: 'var(--md-sys-color-success)' }}>
             আলহামদুলিল্লাহ! কোনো বকেয়া বিল নেই
           </div>
-          <p style={{ fontSize: '13px', margin: '6px 0 0', color: 'var(--md-sys-color-on-surface-variant)' }}>
+          <p style={{ fontSize: '14.5px', margin: '8px 0 0', color: 'var(--md-sys-color-on-surface-variant)' }}>
             এই তালিকার সকল গ্রাহকের বিল পরিশোধ সম্পন্ন হয়েছে।
           </p>
         </div>

@@ -1,120 +1,93 @@
 import React from 'react';
 import { User } from 'firebase/auth';
-import { ThemeMode } from '../types';
 import { toBengaliNum } from '../utils/bengali';
 import { UserAvatar } from './UserAvatar';
 
 interface TopAppBarProps {
   currentUser: User | null;
-  themeMode: ThemeMode;
   isOnline: boolean;
   pendingSyncCount: number;
   isSyncing: boolean;
-  hasUpdate: boolean;
-  appVersion: string;
-  onToggleTheme: () => void;
+  onSyncClick: () => void;
   onOpenAccount: () => void;
   onSearchClick: () => void;
-  onOpenUpdateModal: () => void;
 }
 
 export const TopAppBar: React.FC<TopAppBarProps> = ({
   currentUser,
-  themeMode,
   isOnline,
   pendingSyncCount,
   isSyncing,
-  hasUpdate,
-  appVersion,
-  onToggleTheme,
+  onSyncClick,
   onOpenAccount,
   onSearchClick,
-  onOpenUpdateModal,
 }) => {
-  const getSubtitleStatus = () => {
-    if (!isOnline) {
-      return pendingSyncCount > 0
-        ? `অফলাইন · ${toBengaliNum(pendingSyncCount)}টি কাজ অটো-আপলোডের অপেক্ষায়`
-        : 'অফলাইন মোড · ইন্টারনেট ছাড়াই সচল';
-    }
-    if (isSyncing || pendingSyncCount > 0) {
-      return `অটো-আপলোড হচ্ছে (${toBengaliNum(pendingSyncCount)}টি)...`;
-    }
-    if (currentUser) {
-      return 'অনলাইন · স্বয়ংক্রিয় ক্লাউড সিঙ্ক সক্রিয়';
-    }
-    return `অফলাইন-ফার্স্ট · v${toBengaliNum(appVersion)}`;
-  };
+  const syncLabel = !isOnline
+    ? 'অফলাইন'
+    : isSyncing
+    ? 'সিঙ্ক...'
+    : pendingSyncCount > 0
+    ? `সিঙ্ক (${toBengaliNum(pendingSyncCount)})`
+    : 'অনলাইন';
+
+  const syncBg = !isOnline
+    ? 'var(--md-sys-color-warning-container)'
+    : currentUser
+    ? 'var(--md-sys-color-success-container)'
+    : 'var(--md-sys-color-surface-container-high)';
+
+  const syncColor = !isOnline
+    ? 'var(--md-sys-color-warning)'
+    : currentUser
+    ? 'var(--md-sys-color-success)'
+    : 'var(--md-sys-color-on-surface-variant)';
 
   return (
     <header className="md3-top-app-bar">
       <div className="flex items-center gap-3 min-w-0">
-        <div
+        <img
+          src="./icon.png"
+          alt="বিদ্যুৎ বিল লোগো"
           style={{
-            width: '38px',
-            height: '38px',
-            borderRadius: '11px',
-            backgroundColor: '#FFFFFF',
-            border: '1px solid var(--md-sys-color-outline-variant)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
+            width: '44px',
+            height: '44px',
+            borderRadius: '14px',
+            objectFit: 'cover',
             flexShrink: 0,
             boxShadow: 'var(--md-elevation-1)',
-            overflow: 'hidden',
+          }}
+        />
+        <h1
+          style={{
+            margin: 0,
+            fontSize: '21px',
+            fontWeight: 800,
+            color: 'var(--md-sys-color-on-surface)',
+            letterSpacing: '-0.3px',
+            lineHeight: 1.2,
+            whiteSpace: 'nowrap',
           }}
         >
-          <img
-            src="./icon.png"
-            alt="বিদ্যুৎ বিল লোগো"
-            style={{ width: '32px', height: '32px', objectFit: 'contain' }}
-          />
-        </div>
-        <div className="min-w-0">
-          <h1
-            style={{
-              margin: 0,
-              fontSize: '17px',
-              fontWeight: 700,
-              color: 'var(--md-sys-color-on-surface)',
-              letterSpacing: '-0.2px',
-              lineHeight: 1.2,
-              whiteSpace: 'nowrap',
-            }}
-          >
-            বিদ্যুৎ বিল
-          </h1>
-          <div
-            style={{
-              fontSize: '11px',
-              color: !isOnline
-                ? 'var(--md-sys-color-warning)'
-                : 'var(--md-sys-color-on-surface-variant)',
-              fontWeight: !isOnline ? 600 : 400,
-              lineHeight: 1.25,
-            }}
-            className="truncate"
-          >
-            {getSubtitleStatus()}
-          </div>
-        </div>
+          বিদ্যুৎ বিল
+        </h1>
       </div>
 
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center gap-2 shrink-0">
+        {/* Search Button */}
         <button
           type="button"
           className="md3-icon-btn"
           onClick={onSearchClick}
-          title="খুঁজুন"
+          title="গ্রাহক খুঁজুন"
           aria-label="খুঁজুন"
         >
           <svg
-            width="20"
-            height="20"
+            width="22"
+            height="22"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
-            strokeWidth="2.2"
+            strokeWidth="2.3"
             strokeLinecap="round"
             strokeLinejoin="round"
           >
@@ -123,59 +96,88 @@ export const TopAppBar: React.FC<TopAppBarProps> = ({
           </svg>
         </button>
 
+        {/* Compact Material You Online / Offline Sync Pill Button (replaces Theme Toggle) */}
         <button
           type="button"
-          className="md3-icon-btn"
-          onClick={onToggleTheme}
-          title={themeMode === 'dark' ? 'লাইট মোড চালু করুন' : 'ডার্ক মোড চালু করুন'}
-          aria-label="থিম পরিবর্তন"
+          onClick={onSyncClick}
+          title={
+            !isOnline
+              ? 'অফলাইন মোড সচল — ট্যাপ করে বিস্তারিত দেখুন'
+              : 'অনলাইন সিঙ্ক বাটন — ট্যাপ করে সিঙ্ক করুন'
+          }
+          aria-label="অনলাইন ও অফলাইন সিঙ্ক"
+          style={{
+            height: '44px',
+            padding: '0 14px',
+            borderRadius: '9999px',
+            border: 'none',
+            backgroundColor: syncBg,
+            color: syncColor,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            fontSize: '13px',
+            fontWeight: 700,
+            cursor: 'pointer',
+            flexShrink: 0,
+            transition: 'transform 0.14s ease, background-color 0.2s ease',
+          }}
         >
-          {themeMode === 'dark' ? (
+          {!isOnline ? (
             <svg
-              width="20"
-              height="20"
+              width="18"
+              height="18"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              strokeWidth="2.2"
+              strokeWidth="2.3"
               strokeLinecap="round"
               strokeLinejoin="round"
             >
-              <circle cx="12" cy="12" r="5" />
-              <line x1="12" y1="1" x2="12" y2="3" />
-              <line x1="12" y1="21" x2="12" y2="23" />
-              <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
-              <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
-              <line x1="1" y1="12" x2="3" y2="12" />
-              <line x1="21" y1="12" x2="23" y2="12" />
-              <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
-              <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+              <line x1="1" y1="1" x2="23" y2="23" />
+              <path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55" />
+              <path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39" />
+              <path d="M10.71 5.05A16 16 0 0 1 22.58 9" />
+              <path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88" />
+              <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+              <line x1="12" y1="20" x2="12.01" y2="20" />
             </svg>
           ) : (
             <svg
-              width="20"
-              height="20"
+              width="18"
+              height="18"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              strokeWidth="2.2"
+              strokeWidth="2.4"
               strokeLinecap="round"
               strokeLinejoin="round"
+              className={isSyncing ? 'md3-spin' : ''}
             >
-              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              <polyline points="23 4 23 10 17 10" />
+              <polyline points="1 20 1 14 7 14" />
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
             </svg>
           )}
+          <span>{syncLabel}</span>
         </button>
 
+        {/* Account Avatar Button */}
         <button
           type="button"
-          className="md3-icon-btn md3-tonal-icon-btn p-0"
+          className="md3-icon-btn p-0"
           onClick={onOpenAccount}
-          title="অ্যাকাউন্ট ও ব্যাকআপ"
+          title="Google অ্যাকাউন্ট"
           aria-label="অ্যাকাউন্ট"
-          style={{ width: '38px', height: '38px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+          style={{
+            width: '46px',
+            height: '46px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
         >
-          <UserAvatar user={currentUser} size={34} showStatusDot={true} />
+          <UserAvatar user={currentUser} size={40} showStatusDot={true} />
         </button>
       </div>
     </header>

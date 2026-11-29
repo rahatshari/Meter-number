@@ -25,6 +25,7 @@ import firebaseConfig from '../../firebase-applet-config.json';
 import { Customer } from '../types';
 import {
   getCleanUserEmail,
+  getUserScopeKey,
   getLegacyMirrorKeysForUser,
   getSavedVaultIdForEmail,
   saveVaultIdForEmail,
@@ -34,6 +35,7 @@ import {
   signInWithStandardEmailPassword,
   normalizeGmailInput,
 } from './authHelpers';
+import { loadDeletedTombstones, isCustomerTombstoned } from './offlineSync';
 
 export interface VaultState {
   vaultId: string;
@@ -51,11 +53,12 @@ export function normalizeDocToCustomer(
   fallbackId: string,
   fallbackUid: string
 ): Customer | null {
-  const name = String(data?.name || '').trim();
+  const name = String(data?.name || data?.sms || data?.mobile || '').trim();
   if (!name) return null;
-  const rawId = data.id || fallbackId;
+  // Always use the exact Firestore document ID (fallbackId) when available so deleteDoc targets the exact document!
+  const exactDocId = String(fallbackId || data.id || '').trim();
   return {
-    id: parseFloat(String(rawId)) || String(rawId),
+    id: exactDocId,
     name,
     father: String(data.father || ''),
     mother: String(data.mother || ''),
@@ -649,13 +652,83 @@ export function normalizeAuthUserEmail(email: string): string {
 }
 
 /**
+ * Completely deletes a customer across primary DB, legacy default DB, any legacy vaults,
+ * and any duplicate document sharing the same SMS/meter number under `users/{user.uid}/customers`.
+ */
+export async function purgeCustomerEverywhereInCloud(
+  primaryDb: Firestore,
+  legacyDefaultDb: Firestore,
+  user: User,
+  rawCustomerId: string | number,
+  sms?: string
+): Promise<void> {
+  const uid = user.uid;
+  const rawId = String(rawCustomerId || '').trim();
+  const safeId = sanitizeFirestoreDocId(rawId);
+  const cleanEmail = getCleanUserEmail(user);
+  const cleanSms = String(sms || '').trim();
+
+  const idsToTry = Array.from(new Set([rawId, safeId].filter(Boolean)));
+
+  // 1. Delete exact & sanitized doc IDs from primaryDb
+  for (const cid of idsToTry) {
+    await deleteDoc(doc(primaryDb, 'users', uid, 'customers', cid)).catch(() => {});
+  }
+
+  // 2. Also delete any duplicate/legacy-ID document with the same SMS meter number in primaryDb
+  if (cleanSms) {
+    try {
+      const q = query(
+        collection(primaryDb, 'users', uid, 'customers'),
+        where('sms', '==', cleanSms)
+      );
+      const snap = await getDocs(q);
+      const extraDeletes: Promise<unknown>[] = [];
+      snap.forEach((d) => {
+        extraDeletes.push(deleteDoc(d.ref).catch(() => {}));
+      });
+      if (extraDeletes.length > 0) {
+        await Promise.allSettled(extraDeletes);
+      }
+    } catch {
+      // ignore query failure
+    }
+  }
+
+  // 3. Best-effort delete from legacyDefaultDb
+  if (legacyDefaultDb && legacyDefaultDb !== primaryDb) {
+    for (const cid of idsToTry) {
+      deleteDoc(doc(legacyDefaultDb, 'users', uid, 'customers', cid)).catch(() => {});
+    }
+    if (cleanSms) {
+      getDocs(
+        query(collection(legacyDefaultDb, 'users', uid, 'customers'), where('sms', '==', cleanSms))
+      )
+        .then((snap) => {
+          snap.forEach((d) => {
+            deleteDoc(d.ref).catch(() => {});
+          });
+        })
+        .catch(() => {});
+    }
+  }
+
+  // 4. Best-effort delete from any previously created vaults so hydration never resurrects it
+  const vaultIds = new Set<string>([uid]);
+  if (cleanEmail) {
+    const savedVId = getSavedVaultIdForEmail(cleanEmail);
+    if (savedVId) vaultIds.add(savedVId);
+  }
+  for (const vId of vaultIds) {
+    for (const cid of idsToTry) {
+      deleteDoc(doc(primaryDb, 'vaults', vId, 'customers', cid)).catch(() => {});
+    }
+  }
+}
+
+/**
  * Hydrates & unifies all cloud data for a signed-in Google user into their canonical
- * `users/{user.uid}/customers` collection:
- * 1. Reads `users/{user.uid}/customers` from both `db` and `legacyDefaultDb`.
- * 2. Reads any existing `/user_vaults/{user.uid}` -> `/vaults/{vaultId}/customers` if present.
- * 3. Silently checks (once per Gmail+UID) if any legacy derived-password sibling account
- *    (`email`, `email+biddut`, `email+biddut_google`) had customers saved previously and merges them in.
- * 4. Writes all unified records back to `users/{user.uid}/customers` so Web & Android APK always match 100%.
+ * `users/{user.uid}/customers` collection, strictly excluding any tombstoned (deleted) customers.
  */
 export async function hydrateAndUnifyGoogleAccountData(
   primaryDb: Firestore,
@@ -664,6 +737,8 @@ export async function hydrateAndUnifyGoogleAccountData(
   localCustomers: Customer[] = []
 ): Promise<Customer[]> {
   const cleanEmail = getCleanUserEmail(user);
+  const scopeKey = getUserScopeKey(user);
+  const tombstones = loadDeletedTombstones(scopeKey);
 
   // 1. Read user's own buckets on primary & legacy DB
   const primaryList = await readUserBucketCustomers(primaryDb, user.uid);
@@ -672,7 +747,17 @@ export async function hydrateAndUnifyGoogleAccountData(
       ? await readUserBucketCustomers(legacyDefaultDb, user.uid)
       : [];
 
-  let merged = mergeCustomerLists(primaryList, legacyList);
+  // Purge any tombstoned docs that still linger in primaryDb
+  for (const p of primaryList) {
+    if (isCustomerTombstoned(p, tombstones)) {
+      purgeCustomerEverywhereInCloud(primaryDb, legacyDefaultDb, user, p.id, p.sms).catch(() => {});
+    }
+  }
+
+  const cleanPrimary = primaryList.filter((c) => !isCustomerTombstoned(c, tombstones));
+  const cleanLegacy = legacyList.filter((c) => !isCustomerTombstoned(c, tombstones));
+
+  let merged = mergeCustomerLists(cleanPrimary, cleanLegacy);
 
   // 2. Best-effort check if user had any records in /user_vaults or /vaults/{user.uid}
   try {
@@ -691,8 +776,9 @@ export async function hydrateAndUnifyGoogleAccountData(
 
     for (const vId of candidateVaultIds) {
       const vData = await readVaultCustomersMap(primaryDb, vId, user.uid);
-      if (vData.list.length > 0) {
-        merged = mergeCustomerLists(merged, vData.list);
+      const validVaultItems = vData.list.filter((c) => !isCustomerTombstoned(c, tombstones));
+      if (validVaultItems.length > 0) {
+        merged = mergeCustomerLists(merged, validVaultItems);
       }
     }
   } catch {
@@ -736,8 +822,12 @@ export async function hydrateAndUnifyGoogleAccountData(
             const res = await signInWithEmailAndPassword(secondaryAuth, candEmail, derivedPw);
             if (res.user && res.user.uid !== user.uid) {
               recordUserLinkedUid(cleanEmail, res.user.uid);
-              const sibPrimary = await readUserBucketCustomers(secondaryDb, res.user.uid);
-              const sibLegacy = await readUserBucketCustomers(secondaryLegacyDb, res.user.uid);
+              const sibPrimary = (await readUserBucketCustomers(secondaryDb, res.user.uid)).filter(
+                (c) => !isCustomerTombstoned(c, tombstones)
+              );
+              const sibLegacy = (
+                await readUserBucketCustomers(secondaryLegacyDb, res.user.uid)
+              ).filter((c) => !isCustomerTombstoned(c, tombstones));
               merged = mergeCustomerLists(merged, sibPrimary);
               merged = mergeCustomerLists(merged, sibLegacy);
               try {
@@ -746,8 +836,11 @@ export async function hydrateAndUnifyGoogleAccountData(
                   res.user.uid,
                   res.user.uid
                 );
-                if (sibVault.list.length > 0) {
-                  merged = mergeCustomerLists(merged, sibVault.list);
+                const validSibVault = sibVault.list.filter(
+                  (c) => !isCustomerTombstoned(c, tombstones)
+                );
+                if (validSibVault.length > 0) {
+                  merged = mergeCustomerLists(merged, validSibVault);
                 }
               } catch {
                 // ignore
@@ -774,22 +867,22 @@ export async function hydrateAndUnifyGoogleAccountData(
     }
   }
 
-  // 4. Merge local customers belonging to this user scope if any
-  if (localCustomers.length > 0) {
-    merged = mergeCustomerLists(merged, localCustomers);
+  // 4. Merge local customers belonging to this user scope if any (excluding tombstoned items)
+  const validLocal = localCustomers.filter((c) => !isCustomerTombstoned(c, tombstones));
+  if (validLocal.length > 0) {
+    merged = mergeCustomerLists(merged, validLocal);
   }
 
   // 5. Persist any missing/updated records into canonical `users/{user.uid}/customers` on primaryDb
-  const primaryIdSet = new Set(primaryList.map((c) => sanitizeFirestoreDocId(c.id)));
-  const primaryById = new Map(primaryList.map((c) => [sanitizeFirestoreDocId(c.id), c]));
+  const primaryIdSet = new Set(cleanPrimary.map((c) => sanitizeFirestoreDocId(c.id)));
+  const primaryById = new Map(cleanPrimary.map((c) => [sanitizeFirestoreDocId(c.id), c]));
 
   const writes: Promise<unknown>[] = [];
   for (const c of merged) {
     const cid = sanitizeFirestoreDocId(c.id);
     const prev = primaryById.get(cid);
     const needsWrite =
-      !primaryIdSet.has(cid) ||
-      (prev && prev.lastPaidMonth !== c.lastPaidMonth);
+      !primaryIdSet.has(cid) || (prev && prev.lastPaidMonth !== c.lastPaidMonth);
 
     if (needsWrite) {
       const payload = buildUserCustomerPayload(c, user.uid);

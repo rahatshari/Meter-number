@@ -15,7 +15,6 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
 }) => {
   return (
     <nav className="md3-bottom-nav">
-      {/* 1. Home / Dashboard */}
       <button
         type="button"
         className={`md3-nav-item ${currentTab === 'home' ? 'active' : ''}`}
@@ -24,12 +23,12 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
       >
         <div className="md3-nav-pill">
           <svg
-            width="22"
-            height="22"
+            width="24"
+            height="24"
             viewBox="0 0 24 24"
             fill={currentTab === 'home' ? 'currentColor' : 'none'}
             stroke="currentColor"
-            strokeWidth="2"
+            strokeWidth="2.2"
             strokeLinecap="round"
             strokeLinejoin="round"
           >
@@ -40,7 +39,6 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
         <span className="md3-nav-label">হোম</span>
       </button>
 
-      {/* 2. Customers / Directory */}
       <button
         type="button"
         className={`md3-nav-item ${currentTab === 'customers' ? 'active' : ''}`}
@@ -49,12 +47,12 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
       >
         <div className="md3-nav-pill">
           <svg
-            width="22"
-            height="22"
+            width="24"
+            height="24"
             viewBox="0 0 24 24"
             fill={currentTab === 'customers' ? 'currentColor' : 'none'}
             stroke="currentColor"
-            strokeWidth="2"
+            strokeWidth="2.2"
             strokeLinecap="round"
             strokeLinejoin="round"
           >
@@ -67,7 +65,6 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
         <span className="md3-nav-label">গ্রাহক</span>
       </button>
 
-      {/* 3. Dues */}
       <button
         type="button"
         className={`md3-nav-item ${currentTab === 'dues' ? 'active' : ''}`}
@@ -76,12 +73,12 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
       >
         <div className="md3-nav-pill">
           <svg
-            width="22"
-            height="22"
+            width="24"
+            height="24"
             viewBox="0 0 24 24"
             fill={currentTab === 'dues' ? 'currentColor' : 'none'}
             stroke="currentColor"
-            strokeWidth="2"
+            strokeWidth="2.2"
             strokeLinecap="round"
             strokeLinejoin="round"
           >
@@ -96,21 +93,20 @@ export const BottomNavBar: React.FC<BottomNavBarProps> = ({
         <span className="md3-nav-label">বকেয়া</span>
       </button>
 
-      {/* 4. Settings */}
       <button
         type="button"
         className={`md3-nav-item ${currentTab === 'settings' ? 'active' : ''}`}
         onClick={() => onTabChange('settings')}
-        aria-label="সেটিংস ও ব্যাকআপ"
+        aria-label="সেটিংস"
       >
         <div className="md3-nav-pill">
           <svg
-            width="22"
-            height="22"
+            width="24"
+            height="24"
             viewBox="0 0 24 24"
             fill={currentTab === 'settings' ? 'currentColor' : 'none'}
             stroke="currentColor"
-            strokeWidth="2"
+            strokeWidth="2.2"
             strokeLinecap="round"
             strokeLinejoin="round"
           >

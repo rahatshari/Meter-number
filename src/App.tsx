@@ -12,7 +12,6 @@ import {
   doc,
   collection,
   setDoc,
-  deleteDoc,
   onSnapshot,
 } from 'firebase/firestore';
 
@@ -32,6 +31,10 @@ import {
   dequeueSyncMutation,
   reconcileCloudWithPendingQueue,
   setLastSyncTime,
+  loadDeletedTombstones,
+  recordCustomerDeletedTombstone,
+  clearCustomerDeletedTombstone,
+  isCustomerTombstoned,
 } from './utils/offlineSync';
 import {
   APP_VERSION,
@@ -58,6 +61,7 @@ import {
   sanitizeFirestoreDocId,
   buildUserCustomerPayload,
   normalizeDocToCustomer,
+  purgeCustomerEverywhereInCloud,
   hydrateAndUnifyGoogleAccountData,
 } from './utils/accountUnifier';
 
@@ -141,7 +145,7 @@ export const App: React.FC = () => {
     apkDownloadUrl: DEFAULT_APK_DOWNLOAD_URL,
     releasePageUrl: DEFAULT_RELEASE_PAGE_URL,
     releaseNotes:
-      '• লাস্ট ডেটের ২০ দিন পর স্বয়ংক্রিয়ভাবে নতুন বকেয়া স্ট্যাটাস\n• Google অ্যাকাউন্টে ওয়েব ও APK একই ডেটা সিঙ্ক\n• সহজ ম্যানুয়াল ব্যাকআপ সুবিধা',
+      '• Material You আধুনিক বড় ও স্পষ্ট নতুন ডিজাইন\n• গ্রাহক ডিলিট বাগ স্থায়ীভাবে সমাধান\n• নতুন আধুনিক APK লোগো ও দ্রুত সিঙ্ক বাটন',
     publishedAt: new Date().toISOString(),
   });
   const [isCheckingUpdate, setIsCheckingUpdate] = useState<boolean>(false);
@@ -149,18 +153,22 @@ export const App: React.FC = () => {
 
   // Customers and user state
   const [customers, setCustomers] = useState<Customer[]>(() => {
+    const tombstones = loadDeletedTombstones('guest');
     const saved = localStorage.getItem('billCustomers_guest') || localStorage.getItem('billCustomers');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          return parsed.map((c) => ({
-            ...c,
-            mobile: c.mobile || '',
-            mother: c.mother || '',
-            dueDate: c.dueDate || '',
-            lastPaidMonth: c.lastPaidMonth || '',
-          }));
+          return parsed
+            .map((c) => ({
+              ...c,
+              id: String(c.id),
+              mobile: c.mobile || '',
+              mother: c.mother || '',
+              dueDate: c.dueDate || '',
+              lastPaidMonth: c.lastPaidMonth || '',
+            }))
+            .filter((c) => !isCustomerTombstoned(c, tombstones));
         }
       } catch (e) {
         console.error('LocalStorage read error', e);
@@ -196,11 +204,6 @@ export const App: React.FC = () => {
   const [isToastVisible, setIsToastVisible] = useState(false);
   const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Live backup pulse state
-  const [backupPulse, setBackupPulse] = useState(false);
-  const [backupPulseText, setBackupPulseText] = useState('💾 লোকাল ব্যাকআপ হয়েছে');
-  const backupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
     setIsToastVisible(true);
@@ -210,75 +213,66 @@ export const App: React.FC = () => {
     }, 3000);
   }, []);
 
-  const notifyRealtimeBackup = useCallback(
-    (customMessage?: string) => {
-      setBackupPulse(true);
-      const isCloudReady = isOnline && !!currentUser;
-      setBackupPulseText(
-        isCloudReady ? '☁️ ক্লাউডে সিঙ্ক হয়েছে' : '💾 অফলাইন ফোনে সংরক্ষিত'
-      );
-
-      if (backupTimerRef.current) clearTimeout(backupTimerRef.current);
-      backupTimerRef.current = setTimeout(() => {
-        setBackupPulse(false);
-      }, 3000);
-
-      const msg =
-        customMessage ||
-        (isCloudReady
-          ? '☁️ ক্লাউডে সাথে সাথে সংরক্ষিত হয়েছে!'
-          : '💾 অফলাইনে সংরক্ষিত! ইন্টারনেট পেলে স্বয়ংক্রিয় আপলোড হবে।');
-      showToast(msg);
+  // User-scoped Local storage helpers
+  const saveToLocalStorage = useCallback(
+    (list: Customer[], targetUser?: User | null) => {
+      const u = targetUser !== undefined ? targetUser : auth.currentUser || currentUser;
+      const scopeKey = getUserScopeKey(u);
+      try {
+        localStorage.setItem(`billCustomers_${scopeKey}`, JSON.stringify(list));
+      } catch (e) {
+        console.error('LocalStorage write error', e);
+      }
     },
-    [isOnline, currentUser, showToast]
+    [currentUser]
   );
 
-  // User-scoped Local storage helpers
-  const saveToLocalStorage = (list: Customer[], targetUser?: User | null) => {
-    const u = targetUser !== undefined ? targetUser : currentUser;
-    const scopeKey = getUserScopeKey(u);
-    try {
-      localStorage.setItem(`billCustomers_${scopeKey}`, JSON.stringify(list));
-    } catch (e) {
-      console.error('LocalStorage write error', e);
-    }
-  };
-
-  const loadLocalData = (targetUser?: User | null): Customer[] => {
-    const u = targetUser !== undefined ? targetUser : currentUser;
-    const scopeKey = getUserScopeKey(u);
-    const saved = localStorage.getItem(`billCustomers_${scopeKey}`);
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          return parsed.map((c) => ({
-            ...c,
-            mobile: c.mobile || '',
-            mother: c.mother || '',
-            dueDate: c.dueDate || '',
-            lastPaidMonth: c.lastPaidMonth || '',
-          }));
-        }
-      } catch (e) {
-        console.error('LocalStorage read error', e);
-      }
-    }
-    if (scopeKey === 'guest') {
-      const legacySaved = localStorage.getItem('billCustomers');
-      if (legacySaved) {
+  const loadLocalData = useCallback(
+    (targetUser?: User | null): Customer[] => {
+      const u = targetUser !== undefined ? targetUser : auth.currentUser || currentUser;
+      const scopeKey = getUserScopeKey(u);
+      const tombstones = loadDeletedTombstones(scopeKey);
+      const saved = localStorage.getItem(`billCustomers_${scopeKey}`);
+      if (saved) {
         try {
-          const parsed = JSON.parse(legacySaved);
-          if (Array.isArray(parsed)) return parsed;
-        } catch {
-          // ignore
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) {
+            return parsed
+              .map((c) => ({
+                ...c,
+                id: String(c.id),
+                mobile: c.mobile || '',
+                mother: c.mother || '',
+                dueDate: c.dueDate || '',
+                lastPaidMonth: c.lastPaidMonth || '',
+              }))
+              .filter((c) => !isCustomerTombstoned(c, tombstones));
+          }
+        } catch (e) {
+          console.error('LocalStorage read error', e);
         }
       }
-    }
-    return [];
-  };
+      if (scopeKey === 'guest') {
+        const legacySaved = localStorage.getItem('billCustomers');
+        if (legacySaved) {
+          try {
+            const parsed = JSON.parse(legacySaved);
+            if (Array.isArray(parsed)) {
+              return parsed
+                .map((c) => ({ ...c, id: String(c.id) }))
+                .filter((c) => !isCustomerTombstoned(c, tombstones));
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+      return [];
+    },
+    [currentUser]
+  );
 
-  // Firestore operations (strictly scoped to the Google user's UID collection with safe doc IDs)
+  // Firestore operations (strictly scoped to the Google user's UID collection with exact safe doc IDs)
   const saveCustomerToFirestore = async (c: Customer, user: User) => {
     const custId = sanitizeFirestoreDocId(c.id);
     const targetUid = user.uid;
@@ -299,80 +293,55 @@ export const App: React.FC = () => {
     }
   };
 
-  const deleteCustomerFromFirestore = async (id: string | number, user: User) => {
-    const custId = sanitizeFirestoreDocId(id);
-    const rawId = String(id);
-    const targetUid = user.uid;
-    const path = `users/${targetUid}/customers/${custId}`;
-    try {
-      await deleteDoc(doc(db, 'users', targetUid, 'customers', custId));
-      if (rawId !== custId) {
-        deleteDoc(doc(db, 'users', targetUid, 'customers', rawId)).catch(() => {});
-      }
-      deleteDoc(doc(legacyDefaultDb, 'users', targetUid, 'customers', custId)).catch(() => {});
-    } catch (err) {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        throw err;
-      }
-      handleFirestoreError(err, OperationType.DELETE, path);
-    }
-  };
-
-  // Queue mutation helper (scoped by current user's namespace)
-  const queueMutation = useCallback(
-    (item: PendingSyncItem) => {
-      const scopeKey = getUserScopeKey(currentUser);
-      setPendingQueue((prev) => {
-        const next = enqueueSyncMutation(prev, item);
-        savePendingSyncQueue(next, scopeKey);
-        return next;
-      });
-    },
-    [currentUser]
-  );
+  // Synchronous queue persistence + React state update
+  const queueMutation = useCallback((item: PendingSyncItem) => {
+    const activeUser = auth.currentUser;
+    const scopeKey = getUserScopeKey(activeUser);
+    const existing = loadPendingSyncQueue(scopeKey);
+    const next = enqueueSyncMutation(existing, item);
+    savePendingSyncQueue(next, scopeKey);
+    setPendingQueue(next);
+  }, []);
 
   // Automatic Offline Queue Flush when online and signed in
-  const flushOfflineQueue = useCallback(
-    async (user: User | null, online: boolean) => {
-      if (!user || !online || isFlushingRef.current) return;
-      const scopeKey = getUserScopeKey(user);
-      const currentQueue = loadPendingSyncQueue(scopeKey);
-      if (currentQueue.length === 0) return;
+  const flushOfflineQueue = useCallback(async (user: User | null, online: boolean) => {
+    if (!user || !online || isFlushingRef.current) return;
+    const scopeKey = getUserScopeKey(user);
+    const currentQueue = loadPendingSyncQueue(scopeKey);
+    if (currentQueue.length === 0) return;
 
-      isFlushingRef.current = true;
-      setIsSyncing(true);
+    isFlushingRef.current = true;
+    setIsSyncing(true);
 
-      let flushedCount = 0;
-      let workingQueue = [...currentQueue];
+    let flushedCount = 0;
+    let workingQueue = [...currentQueue];
 
-      try {
-        for (const item of currentQueue) {
-          if (typeof navigator !== 'undefined' && !navigator.onLine) break;
-          try {
-            if (item.action === 'upsert' && item.customer) {
-              await saveCustomerToFirestore(item.customer, user);
-            } else if (item.action === 'delete') {
-              await deleteCustomerFromFirestore(item.id, user);
-            }
-            workingQueue = dequeueSyncMutation(workingQueue, item.id, item.timestamp);
-            savePendingSyncQueue(workingQueue, scopeKey);
-            setPendingQueue(workingQueue);
-            flushedCount++;
-          } catch (err) {
-            console.warn('Will retry offline sync item when connection stabilizes:', item.id, err);
+    try {
+      for (const item of currentQueue) {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) break;
+        try {
+          if (item.action === 'upsert' && item.customer) {
+            await saveCustomerToFirestore(item.customer, user);
+          } else if (item.action === 'delete') {
+            await purgeCustomerEverywhereInCloud(db, legacyDefaultDb, user, item.id, item.sms);
           }
+          workingQueue = dequeueSyncMutation(workingQueue, item.id, item.timestamp);
+          savePendingSyncQueue(workingQueue, scopeKey);
+          setPendingQueue(workingQueue);
+          flushedCount++;
+        } catch (err) {
+          console.warn('Will retry offline sync item when connection stabilizes:', item.id, err);
         }
-
-        if (flushedCount > 0) {
-          setLastSyncTime(new Date().toISOString());
-        }
-      } finally {
-        isFlushingRef.current = false;
-        setIsSyncing(false);
       }
-    },
-    []
-  );
+
+      if (flushedCount > 0) {
+        setLastSyncTime(new Date().toISOString());
+      }
+    } finally {
+      isFlushingRef.current = false;
+      setIsSyncing(false);
+    }
+  }, []);
 
   // Monitor browser/device online & offline events
   useEffect(() => {
@@ -384,13 +353,13 @@ export const App: React.FC = () => {
         showToast('🌐 ইন্টারনেট সংযোগ পাওয়া গেছে! অফলাইন কাজ ক্লাউডে সিঙ্ক হচ্ছে...');
         flushOfflineQueue(auth.currentUser, true);
       } else {
-        showToast('🌐 ইন্টারনেট সংযোগ পুনরায় চালু হয়েছে');
+        showToast('🌐 ইন্টারনেট সংযোগ চালু হয়েছে');
       }
     };
 
     const handleOffline = () => {
       setIsOnline(false);
-      showToast('📴 অফলাইন মোড: ইন্টারনেট ছাড়াই অ্যাপ সচল আছে, সকল কাজ ফোনে সেভ হবে');
+      showToast('📴 অফলাইন মোড: সকল কাজ ফোনে সেভ হবে');
     };
 
     window.addEventListener('online', handleOnline);
@@ -407,6 +376,43 @@ export const App: React.FC = () => {
       flushOfflineQueue(currentUser, isOnline);
     }
   }, [isOnline, currentUser, pendingQueue.length, flushOfflineQueue]);
+
+  // TopAppBar Online / Offline Sync Button Handler
+  const handleSyncButtonClick = useCallback(async () => {
+    if (!isOnline) {
+      showToast(
+        pendingQueue.length > 0
+          ? `📴 অফলাইন মোড: ${toBengaliNum(pendingQueue.length)}টি পরিবর্তন ফোনে সংরক্ষিত আছে`
+          : '📴 অফলাইন মোড সচল — সকল তথ্য ফোনে সংরক্ষিত আছে'
+      );
+      return;
+    }
+
+    if (!currentUser) {
+      setIsAuthModalOpen(true);
+      return;
+    }
+
+    setIsSyncing(true);
+    try {
+      await flushOfflineQueue(currentUser, true);
+      const currentLocal = loadLocalData(currentUser);
+      const unified = await hydrateAndUnifyGoogleAccountData(
+        db,
+        legacyDefaultDb,
+        currentUser,
+        currentLocal
+      );
+      setCustomers(unified);
+      saveToLocalStorage(unified, currentUser);
+      setLastSyncTime(new Date().toISOString());
+      showToast('☁️ অনলাইন সিঙ্ক সফলভাবে সম্পন্ন হয়েছে!');
+    } catch {
+      showToast('সিঙ্ক করতে সমস্যা হয়েছে, আবার চেষ্টা করুন');
+    } finally {
+      setIsSyncing(false);
+    }
+  }, [isOnline, pendingQueue.length, currentUser, flushOfflineQueue, loadLocalData, saveToLocalStorage, showToast]);
 
   const handleToggleAutoUpdate = useCallback(
     (enabled: boolean) => {
@@ -494,7 +500,6 @@ export const App: React.FC = () => {
         }
 
         let userLocalData = loadLocalData(user);
-        // Preserve any customers added in guest mode before first sign-in on this device
         const guestData = loadLocalData(null);
         if (userLocalData.length === 0 && guestData.length > 0) {
           userLocalData = mergeCustomerLists(userLocalData, guestData);
@@ -521,6 +526,7 @@ export const App: React.FC = () => {
           unsubscribeCustomers = onSnapshot(
             targetRef,
             (snapshot) => {
+              const tombstones = loadDeletedTombstones(scopeKey);
               const cloudCustomers: Customer[] = [];
               snapshot.forEach((docSnap) => {
                 const cust = normalizeDocToCustomer(
@@ -529,7 +535,17 @@ export const App: React.FC = () => {
                   user.uid
                 );
                 if (cust) {
-                  cloudCustomers.push(cust);
+                  if (isCustomerTombstoned(cust, tombstones)) {
+                    purgeCustomerEverywhereInCloud(
+                      db,
+                      legacyDefaultDb,
+                      user,
+                      docSnap.id,
+                      cust.sms
+                    ).catch(() => {});
+                  } else {
+                    cloudCustomers.push(cust);
+                  }
                 }
               });
 
@@ -540,12 +556,11 @@ export const App: React.FC = () => {
                 const reconciled = reconcileCloudWithPendingQueue(
                   cloudCustomers,
                   localList,
-                  currentQueue
+                  currentQueue,
+                  tombstones
                 );
                 setCustomers(reconciled);
                 saveToLocalStorage(reconciled, user);
-              } else if (localList.length > 0) {
-                setCustomers(localList);
               } else {
                 setCustomers([]);
                 saveToLocalStorage([], user);
@@ -572,10 +587,8 @@ export const App: React.FC = () => {
             );
             if (isSessionCancelled || auth.currentUser?.uid !== user.uid) return;
 
-            if (unified.length > 0) {
-              setCustomers(unified);
-              saveToLocalStorage(unified, user);
-            }
+            setCustomers(unified);
+            saveToLocalStorage(unified, user);
             setLastSyncTime(new Date().toISOString());
           } catch (err) {
             console.warn('Initial cloud hydration fallback:', err);
@@ -601,7 +614,7 @@ export const App: React.FC = () => {
       unsubscribeAuth();
       if (unsubscribeCustomers) unsubscribeCustomers();
     };
-  }, [flushOfflineQueue]);
+  }, [flushOfflineQueue, loadLocalData, saveToLocalStorage]);
 
   // Filtered customers for CustomersView (recomputed automatically on nowTick)
   const filteredCustomers = useMemo(() => {
@@ -680,33 +693,39 @@ export const App: React.FC = () => {
     document.body.removeChild(temp);
   };
 
-  // Customer Save (Add / Edit) — 100% Offline-First + Auto Sync Queue
+  // Customer Save (Add / Edit) — Clears any prior delete tombstone and syncs
   const handleSaveCustomer = (customer: Customer, isEdit: boolean) => {
-    let nextList: Customer[];
-    if (isEdit) {
-      nextList = customers.map((c) => (String(c.id) === String(customer.id) ? customer : c));
-    } else {
-      nextList = [customer, ...customers];
-    }
+    const normalizedCustomer: Customer = {
+      ...customer,
+      id: sanitizeFirestoreDocId(customer.id),
+    };
+    const scopeKey = getUserScopeKey(auth.currentUser || currentUser);
+    clearCustomerDeletedTombstone(normalizedCustomer.id, normalizedCustomer.sms, scopeKey);
 
-    setCustomers(nextList);
-    saveToLocalStorage(nextList);
+    setCustomers((prev) => {
+      const nextList = isEdit
+        ? prev.map((c) =>
+            String(c.id) === String(customer.id) ||
+            sanitizeFirestoreDocId(c.id) === normalizedCustomer.id
+              ? normalizedCustomer
+              : c
+          )
+        : [normalizedCustomer, ...prev];
+      saveToLocalStorage(nextList);
+      return nextList;
+    });
 
     queueMutation({
-      id: String(customer.id),
+      id: String(normalizedCustomer.id),
       action: 'upsert',
-      customer,
+      customer: normalizedCustomer,
       timestamp: Date.now(),
     });
 
-    notifyRealtimeBackup(
+    showToast(
       isEdit
-        ? isOnline
-          ? '✅ গ্রাহকের তথ্য সফলভাবে আপডেট হয়েছে!'
-          : '💾 অফলাইনে আপডেট সংরক্ষিত! নেট পেলে স্বয়ংক্রিয় আপলোড হবে।'
-        : isOnline
-        ? '✅ নতুন গ্রাহক সফলভাবে অ্যাড হয়েছে!'
-        : '💾 অফলাইনে নতুন গ্রাহক সংরক্ষিত! নেট পেলে স্বয়ংক্রিয় আপলোড হবে।'
+        ? '✅ গ্রাহকের তথ্য সফলভাবে আপডেট হয়েছে!'
+        : '✅ নতুন গ্রাহক সফলভাবে যোগ হয়েছে!'
     );
   };
 
@@ -720,9 +739,16 @@ export const App: React.FC = () => {
       lastPaidMonth: isNowPaid ? activeCycleKey : '',
     };
 
-    const nextList = customers.map((item) => (String(item.id) === String(c.id) ? updated : item));
-    setCustomers(nextList);
-    saveToLocalStorage(nextList);
+    setCustomers((prev) => {
+      const nextList = prev.map((item) =>
+        String(item.id) === String(c.id) ||
+        sanitizeFirestoreDocId(item.id) === sanitizeFirestoreDocId(c.id)
+          ? updated
+          : item
+      );
+      saveToLocalStorage(nextList);
+      return nextList;
+    });
 
     queueMutation({
       id: String(updated.id),
@@ -731,31 +757,68 @@ export const App: React.FC = () => {
       timestamp: Date.now(),
     });
 
-    notifyRealtimeBackup(
+    showToast(
       isNowPaid
-        ? '✅ বিল পরিশোধিত! লাস্ট ডেটের ২০ দিন পর আবার নতুন বকেয়া উঠবে।'
-        : 'বিল বকেয়া হিসেবে মার্ক করা হয়েছে!'
+        ? '✅ বিল পরিশোধিত মার্ক করা হয়েছে!'
+        : '↩️ বিল বকেয়া হিসেবে মার্ক করা হয়েছে!'
     );
   };
 
-  // Delete Customer — 100% Offline-First + Auto Sync Queue
+  // Delete Customer — Permanently removes locally, records tombstone, and purges across all Firestore buckets
   const handleDeleteCustomer = (c: Customer) => {
     setConfirmConfig({
       title: 'গ্রাহকের তথ্য মুছুন',
       message: `আপনি কি নিশ্চিতভাবে '${c.name}'-এর তথ্য মুছে ফেলতে চান?`,
       okText: 'মুছে ফেলুন',
       onOk: () => {
-        const nextList = customers.filter((item) => String(item.id) !== String(c.id));
-        setCustomers(nextList);
-        saveToLocalStorage(nextList);
+        const activeUser = auth.currentUser || currentUser;
+        const scopeKey = getUserScopeKey(activeUser);
+        const targetRawId = String(c.id);
+        const targetSafeId = sanitizeFirestoreDocId(c.id);
+        const targetSms = String(c.sms || '').trim();
 
-        queueMutation({
-          id: String(c.id),
-          action: 'delete',
-          timestamp: Date.now(),
+        // 1. Record permanent tombstone so cloud/vault snapshots never resurrect this customer
+        recordCustomerDeletedTombstone(targetRawId, targetSms, scopeKey);
+
+        // 2. Functional state update (never stale!)
+        setCustomers((prev) => {
+          const nextList = prev.filter((item) => {
+            if (String(item.id) === targetRawId) return false;
+            if (sanitizeFirestoreDocId(item.id) === targetSafeId) return false;
+            if (targetSms && String(item.sms || '').trim() === targetSms) return false;
+            return true;
+          });
+          saveToLocalStorage(nextList, activeUser);
+          return nextList;
         });
 
-        notifyRealtimeBackup('🗑️ গ্রাহকের তথ্য মুছে ফেলা হয়েছে!');
+        // 3. Queue delete mutation for offline durability AND execute immediately if online
+        const deleteTs = Date.now();
+        queueMutation({
+          id: targetRawId,
+          action: 'delete',
+          sms: targetSms,
+          timestamp: deleteTs,
+        });
+
+        if (activeUser && (typeof navigator === 'undefined' || navigator.onLine)) {
+          purgeCustomerEverywhereInCloud(
+            db,
+            legacyDefaultDb,
+            activeUser,
+            targetRawId,
+            targetSms
+          )
+            .then(() => {
+              const q = loadPendingSyncQueue(scopeKey);
+              const updatedQ = dequeueSyncMutation(q, targetRawId, deleteTs);
+              savePendingSyncQueue(updatedQ, scopeKey);
+              setPendingQueue(updatedQ);
+            })
+            .catch(() => {});
+        }
+
+        showToast('🗑️ গ্রাহকের তথ্য সফলভাবে মুছে ফেলা হয়েছে!');
       },
     });
     setIsConfirmModalOpen(true);
@@ -763,63 +826,74 @@ export const App: React.FC = () => {
 
   // Import customers from Manual Backup (.json)
   const handleImportCustomers = async (importedList: Customer[], mode: 'merge' | 'replace') => {
+    const activeUser = auth.currentUser || currentUser;
+    const scopeKey = getUserScopeKey(activeUser);
+    const sanitizedImports = importedList.map((c) => ({
+      ...c,
+      id: sanitizeFirestoreDocId(c.id),
+    }));
+
+    for (const ic of sanitizedImports) {
+      clearCustomerDeletedTombstone(ic.id, ic.sms, scopeKey);
+    }
+
     let nextList: Customer[];
-    let removedIds: string[] = [];
+    let removedItems: Customer[] = [];
 
     if (mode === 'replace') {
-      const importedIdSet = new Set(importedList.map((c) => sanitizeFirestoreDocId(c.id)));
-      removedIds = customers
-        .filter((oldC) => !importedIdSet.has(sanitizeFirestoreDocId(oldC.id)))
-        .map((oldC) => String(oldC.id));
-      nextList = importedList;
+      const importedIdSet = new Set(sanitizedImports.map((c) => sanitizeFirestoreDocId(c.id)));
+      removedItems = customers.filter(
+        (oldC) => !importedIdSet.has(sanitizeFirestoreDocId(oldC.id))
+      );
+      for (const rem of removedItems) {
+        recordCustomerDeletedTombstone(rem.id, rem.sms, scopeKey);
+      }
+      nextList = sanitizedImports;
     } else {
-      nextList = mergeCustomerLists(customers, importedList);
+      nextList = mergeCustomerLists(customers, sanitizedImports);
     }
 
     setCustomers(nextList);
-    saveToLocalStorage(nextList);
+    saveToLocalStorage(nextList, activeUser);
 
     const nowTs = Date.now();
-    setPendingQueue((prev) => {
-      let updatedQueue = [...prev];
-      for (const delId of removedIds) {
-        updatedQueue = enqueueSyncMutation(updatedQueue, {
-          id: delId,
-          action: 'delete',
-          timestamp: nowTs,
-        });
-      }
-      for (const c of nextList) {
-        updatedQueue = enqueueSyncMutation(updatedQueue, {
-          id: String(c.id),
-          action: 'upsert',
-          customer: c,
-          timestamp: nowTs,
-        });
-      }
-      savePendingSyncQueue(updatedQueue, getUserScopeKey(currentUser));
-      return updatedQueue;
-    });
+    let updatedQueue = loadPendingSyncQueue(scopeKey);
+    for (const rem of removedItems) {
+      updatedQueue = enqueueSyncMutation(updatedQueue, {
+        id: String(rem.id),
+        action: 'delete',
+        sms: rem.sms,
+        timestamp: nowTs,
+      });
+    }
+    for (const c of nextList) {
+      updatedQueue = enqueueSyncMutation(updatedQueue, {
+        id: String(c.id),
+        action: 'upsert',
+        customer: c,
+        timestamp: nowTs,
+      });
+    }
+    savePendingSyncQueue(updatedQueue, scopeKey);
+    setPendingQueue(updatedQueue);
 
-    if (currentUser && isOnline) {
-      await flushOfflineQueue(currentUser, true);
-      notifyRealtimeBackup('✅ ম্যানুয়াল ব্যাকআপ সফলভাবে ইমপোর্ট ও সিঙ্ক হয়েছে!');
+    if (activeUser && isOnline) {
+      await flushOfflineQueue(activeUser, true);
+      showToast('✅ ম্যানুয়াল ব্যাকআপ সফলভাবে ইমপোর্ট ও সিঙ্ক হয়েছে!');
     } else {
-      notifyRealtimeBackup('✅ অফলাইনে ব্যাকআপ ইমপোর্ট সম্পন্ন হয়েছে!');
+      showToast('✅ ব্যাকআপ ইমপোর্ট সম্পন্ন হয়েছে!');
     }
   };
 
   // Single Unified Google Login (Works identically on Android APK & Web with exact same UID)
   const handleGoogleLogin = async () => {
     try {
-      // 1. Inside the installed Android APK: Native GoogleSignInClient -> real ID Token -> Firebase GoogleAuthProvider
       if (hasNativeAndroidGooglePicker()) {
         const res = await signInWithNativeAndroidGoogle(auth);
         showToast(`✓ ${res.resolvedEmail || 'Google অ্যাকাউন্ট'} সফলভাবে সংযুক্ত হয়েছে!`);
         return;
       }
 
-      // 2. Desktop / Mobile Web Browser: Google Sign-In Popup (with Redirect fallback if popup blocked)
       const provider = new GoogleAuthProvider();
       provider.setCustomParameters({ prompt: 'select_account' });
       try {
@@ -871,13 +945,10 @@ export const App: React.FC = () => {
     <div className="app-viewport-container">
       <TopAppBar
         currentUser={currentUser}
-        themeMode={themeMode}
         isOnline={isOnline}
         pendingSyncCount={pendingQueue.length}
         isSyncing={isSyncing}
-        hasUpdate={updateInfo.hasUpdate}
-        appVersion={updateInfo.currentVersion}
-        onToggleTheme={toggleTheme}
+        onSyncClick={handleSyncButtonClick}
         onOpenAccount={() => {
           if (currentUser) {
             setIsAccountModalOpen(true);
@@ -888,10 +959,9 @@ export const App: React.FC = () => {
         onSearchClick={() => {
           setCurrentTab('customers');
         }}
-        onOpenUpdateModal={() => setIsUpdateModalOpen(true)}
       />
 
-      <main style={{ padding: '14px 16px', flex: 1 }}>
+      <main style={{ padding: '16px 16px', flex: 1 }}>
         {currentTab === 'home' && (
           <DashboardView
             customers={customers}
@@ -902,11 +972,6 @@ export const App: React.FC = () => {
             }}
             onSelectCustomer={(c) => setSelectedCustomerForAction(c)}
             onCopyText={handleCopyText}
-            backupPulse={backupPulse}
-            backupPulseText={backupPulseText}
-            isOnline={isOnline}
-            pendingSyncCount={pendingQueue.length}
-            isSyncing={isSyncing}
             updateInfo={updateInfo}
             onOpenUpdateModal={() => setIsUpdateModalOpen(true)}
           />
@@ -976,7 +1041,7 @@ export const App: React.FC = () => {
           title="নতুন গ্রাহক যোগ করুন"
           aria-label="নতুন গ্রাহক যোগ করুন"
         >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" width="24" height="24">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" width="28" height="28">
             <line x1="12" y1="5" x2="12" y2="19" />
             <line x1="5" y1="12" x2="19" y2="12" />
           </svg>

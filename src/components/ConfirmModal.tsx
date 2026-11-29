@@ -21,33 +21,33 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
 
   return (
     <div className="md3-overlay center" onClick={onCancel}>
-      <div className="md3-sheet dialog" style={{ maxWidth: '400px' }} onClick={(e) => e.stopPropagation()}>
-        <div style={{ textAlign: 'center', marginBottom: '16px' }}>
+      <div className="md3-sheet dialog" style={{ maxWidth: '410px' }} onClick={(e) => e.stopPropagation()}>
+        <div style={{ textAlign: 'center', marginBottom: '20px' }}>
           <div
             style={{
-              width: '48px',
-              height: '48px',
-              borderRadius: '50%',
+              width: '56px',
+              height: '56px',
+              borderRadius: '20px',
               backgroundColor: 'var(--md-sys-color-error-container)',
               color: 'var(--md-sys-color-error)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              margin: '0 auto 12px',
-              fontSize: '22px',
+              margin: '0 auto 14px',
+              fontSize: '26px',
             }}
           >
             ⚠️
           </div>
-          <h3 style={{ margin: '0 0 6px', fontSize: '18px', fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }}>
+          <h3 style={{ margin: '0 0 8px', fontSize: '20px', fontWeight: 800, color: 'var(--md-sys-color-on-surface)' }}>
             {title}
           </h3>
-          <p style={{ margin: 0, fontSize: '13px', color: 'var(--md-sys-color-on-surface-variant)', lineHeight: 1.5 }}>
+          <p style={{ margin: 0, fontSize: '15px', color: 'var(--md-sys-color-on-surface-variant)', lineHeight: 1.55 }}>
             {message}
           </p>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
           <button
             type="button"
             className="md3-btn-outlined"
