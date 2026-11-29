@@ -70,13 +70,13 @@ export const DuesView: React.FC<DuesViewProps> = ({
         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px' }}>
           <div>
             <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--md-sys-color-warning)' }}>
-              চলতি মাসের বকেয়া খাতা
+              বকেয়া বিলের খাতা
             </div>
             <div style={{ fontSize: '22px', fontWeight: 700, color: 'var(--md-sys-color-on-surface)', marginTop: '2px' }} className="tabular">
               {toBengaliNum(unpaidCustomers.length)} জন বকেয়া
             </div>
             <div style={{ fontSize: '12px', color: 'var(--md-sys-color-on-surface-variant)', marginTop: '2px' }}>
-              তালিকাভুক্ত গ্রাহকদের বিল পরিশোধ বাকি রয়েছে।
+              লাস্ট ডেটের ২০ দিন পর স্বয়ংক্রিয়ভাবে নতুন বকেয়া যুক্ত হয়।
             </div>
           </div>
 
@@ -147,7 +147,7 @@ export const DuesView: React.FC<DuesViewProps> = ({
             আলহামদুলিল্লাহ! কোনো বকেয়া বিল নেই
           </div>
           <p style={{ fontSize: '13px', margin: '6px 0 0', color: 'var(--md-sys-color-on-surface-variant)' }}>
-            এই তালিকার সকল গ্রাহকের বর্তমান মাসের বিল পরিশোধ সম্পন্ন হয়েছে।
+            এই তালিকার সকল গ্রাহকের বিল পরিশোধ সম্পন্ন হয়েছে।
           </p>
         </div>
       ) : (

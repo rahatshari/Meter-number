@@ -2,16 +2,14 @@ import React, { useState, useRef } from 'react';
 import { User } from 'firebase/auth';
 import { Customer, ThemeMode } from '../types';
 import { toBengaliNum } from '../utils/bengali';
-import { AppUpdateInfo, triggerApkUpdateDownload } from '../utils/appUpdater';
+import { AppUpdateInfo } from '../utils/appUpdater';
 import { getCleanUserEmail } from '../utils/authHelpers';
-import { formatLastBackupTimeBn } from '../utils/offlineSync';
 
 interface SettingsViewProps {
   currentUser: User | null;
   themeMode: ThemeMode;
   pendingSyncCount: number;
   isSyncing: boolean;
-  lastBackupTime: string | null;
   updateInfo: AppUpdateInfo;
   isCheckingUpdate: boolean;
   autoUpdateEnabled: boolean;
@@ -19,7 +17,8 @@ interface SettingsViewProps {
   onToggleTheme: () => void;
   onCheckForUpdate: () => Promise<void>;
   onOpenUpdateModal: () => void;
-  onSimulateUpdateNotification: () => void;
+  onGoogleLogin: () => Promise<void>;
+  onLogout: () => Promise<void>;
   customers: Customer[];
   onImportCustomers: (importedList: Customer[], mode: 'merge' | 'replace') => Promise<void>;
   onShowToast: (msg: string) => void;
@@ -31,7 +30,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   themeMode,
   pendingSyncCount,
   isSyncing,
-  lastBackupTime,
   updateInfo,
   isCheckingUpdate,
   autoUpdateEnabled,
@@ -39,7 +37,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onToggleTheme,
   onCheckForUpdate,
   onOpenUpdateModal,
-  onSimulateUpdateNotification,
+  onGoogleLogin,
+  onLogout,
   customers,
   onImportCustomers,
   onShowToast,
@@ -53,6 +52,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   } | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleFile = (file: File) => {
@@ -74,7 +74,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         }
 
         const normalized: Customer[] = list.map((item, idx) => ({
-          id: item.id ? (parseFloat(item.id) || item.id) : Date.now() + idx,
+          id: item.id ? parseFloat(item.id) || item.id : Date.now() + idx,
           name: String(item.name || '').trim(),
           father: String(item.father || item.fatherName || '').trim(),
           mother: String(item.mother || item.motherName || '').trim(),
@@ -142,12 +142,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     a.download = `বিদ্যুৎ_বিল_ব্যাকআপ_${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    onShowToast('ব্যাকআপ ডাউনলোড হয়েছে!');
+    onShowToast('ম্যানুয়াল ব্যাকআপ ফাইল ডাউনলোড হয়েছে!');
+  };
+
+  const handleGoogleSignInClick = async () => {
+    setIsLoggingIn(true);
+    try {
+      await onGoogleLogin();
+    } catch {
+      // handled in App
+    } finally {
+      setIsLoggingIn(false);
+    }
   };
 
   return (
     <div style={{ paddingBottom: '96px' }}>
-      {/* SECTION 1: Firebase Cloud Sync Status Only (Login & Sync controls live in the Profile Account modal) */}
+      {/* SECTION 1: Google Login Only */}
       <div className="md3-card" style={{ marginBottom: '16px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
           <div
@@ -169,254 +180,109 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
           <div>
             <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }}>
-              ফায়ারবেস ক্লাউড সিঙ্ক
+              Google অ্যাকাউন্ট
             </h3>
             <p style={{ margin: 0, fontSize: '12px', color: 'var(--md-sys-color-on-surface-variant)' }}>
-              আপনার অ্যাকাউন্টের ডেটা স্বয়ংক্রিয়ভাবে ফায়ারবেসে সিঙ্ক হচ্ছে
+              Google লগইন থাকলে সকল তথ্য স্বয়ংক্রিয়ভাবে ক্লাউডে সিঙ্ক হয়
             </p>
           </div>
         </div>
 
-        <div
-          style={{
-            padding: '12px',
-            borderRadius: '12px',
-            backgroundColor: 'var(--md-sys-color-surface)',
-            border: '1px solid var(--md-sys-color-outline-variant)',
-            fontSize: '12.5px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '7px',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-            <span style={{ color: 'var(--md-sys-color-on-surface-variant)' }}>সংযুক্ত অ্যাকাউন্ট:</span>
-            <strong
-              style={{
-                color: currentUser
-                  ? 'var(--md-sys-color-primary)'
-                  : 'var(--md-sys-color-on-surface-variant)',
-              }}
-              className="truncate"
-            >
-              {currentUser ? getCleanUserEmail(currentUser) : 'লগইন করা নেই'}
-            </strong>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-            <span style={{ color: 'var(--md-sys-color-on-surface-variant)' }}>সর্বশেষ সিঙ্ক সময়:</span>
-            <strong style={{ color: 'var(--md-sys-color-on-surface)' }}>
-              {formatLastBackupTimeBn(lastBackupTime)}
-            </strong>
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-            <span style={{ color: 'var(--md-sys-color-on-surface-variant)' }}>সিঙ্ক অবস্থা:</span>
-            <span
-              style={{
-                fontSize: '12px',
-                fontWeight: 700,
-                color: !currentUser
-                  ? 'var(--md-sys-color-on-surface-variant)'
-                  : pendingSyncCount > 0
-                  ? 'var(--md-sys-color-warning)'
-                  : 'var(--md-sys-color-success)',
-              }}
-            >
-              {!currentUser
-                ? 'অফলাইন লোকাল মোড'
-                : isSyncing
-                ? '⏳ ফায়ারবেসে সিঙ্ক হচ্ছে...'
-                : pendingSyncCount > 0
-                ? `${toBengaliNum(pendingSyncCount)}টি পরিবর্তন সিঙ্ক বাকি`
-                : '✓ ফায়ারবেসে সব তথ্য সিঙ্ক আছে'}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* SECTION 2: APK Auto-Update & Release Hub */}
-      <div className="md3-card" style={{ marginBottom: '16px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '12px' }}>
+        {currentUser ? (
           <div
             style={{
-              width: '44px',
-              height: '44px',
+              padding: '12px',
               borderRadius: '12px',
-              backgroundColor: '#FFFFFF',
+              backgroundColor: 'var(--md-sys-color-surface)',
               border: '1px solid var(--md-sys-color-outline-variant)',
+              fontSize: '12.5px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <span style={{ color: 'var(--md-sys-color-on-surface-variant)' }}>সংযুক্ত Google:</span>
+              <strong style={{ color: 'var(--md-sys-color-primary)' }} className="truncate">
+                {getCleanUserEmail(currentUser)}
+              </strong>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <span style={{ color: 'var(--md-sys-color-on-surface-variant)' }}>সিঙ্ক অবস্থা:</span>
+              <span
+                style={{
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  color:
+                    isSyncing || pendingSyncCount > 0
+                      ? 'var(--md-sys-color-warning)'
+                      : 'var(--md-sys-color-success)',
+                }}
+              >
+                {isSyncing
+                  ? '⏳ সিঙ্ক হচ্ছে...'
+                  : pendingSyncCount > 0
+                  ? `${toBengaliNum(pendingSyncCount)}টি আপলোড বাকি`
+                  : '✓ সব তথ্য সিঙ্ক আছে'}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              className="md3-btn-outlined md3-btn-danger"
+              style={{ marginTop: '4px', height: '40px', fontSize: '12.5px' }}
+              onClick={onLogout}
+            >
+              🚪 লগআউট করুন
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            disabled={isLoggingIn}
+            onClick={handleGoogleSignInClick}
+            style={{
+              width: '100%',
+              height: '46px',
+              borderRadius: '12px',
+              border: '1.5px solid var(--md-sys-color-outline)',
+              backgroundColor: 'var(--md-sys-color-surface)',
+              color: 'var(--md-sys-color-on-surface)',
+              fontSize: '13.5px',
+              fontWeight: 700,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              flexShrink: 0,
+              gap: '10px',
+              cursor: isLoggingIn ? 'wait' : 'pointer',
               boxShadow: 'var(--md-elevation-1)',
             }}
           >
-            <img
-              src="./icon.png"
-              alt="APK Logo"
-              style={{ width: '36px', height: '36px', objectFit: 'contain' }}
-            />
-          </div>
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }}>
-                অ্যাপ ভার্সন ও অটো-আপডেট (APK)
-              </h3>
-              <span
-                style={{
-                  fontSize: '10.5px',
-                  fontWeight: 700,
-                  padding: '2px 8px',
-                  borderRadius: '999px',
-                  backgroundColor: updateInfo.hasUpdate
-                    ? 'var(--md-sys-color-warning-container)'
-                    : 'var(--md-sys-color-primary-container)',
-                  color: updateInfo.hasUpdate
-                    ? 'var(--md-sys-color-warning)'
-                    : 'var(--md-sys-color-primary)',
-                }}
-              >
-                v{toBengaliNum(updateInfo.currentVersion)}
-              </span>
-            </div>
-            <p style={{ margin: '2px 0 0', fontSize: '12px', color: 'var(--md-sys-color-on-surface-variant)' }}>
-              অ্যাপের ভেতর থেকে সরাসরি আপডেট ও পরিবর্তনসমূহ
-            </p>
-          </div>
-        </div>
-
-        {/* Auto-Update On / Off Switch Row */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '10px',
-            padding: '10px 12px',
-            borderRadius: '12px',
-            backgroundColor: 'var(--md-sys-color-surface)',
-            border: '1px solid var(--md-sys-color-outline-variant)',
-            marginBottom: '10px',
-          }}
-        >
-          <div>
-            <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }}>
-              🔄 অটো-আপডেট সিস্টেম
-            </div>
-            <div style={{ fontSize: '11px', color: 'var(--md-sys-color-on-surface-variant)', marginTop: '2px' }}>
-              {autoUpdateEnabled
-                ? 'চালু আছে — নতুন আপডেট এলে স্বয়ংক্রিয়ভাবে জানাবে'
-                : 'বন্ধ আছে — নিজে চেক না করলে আপডেট নোটিফিকেশন আসবে না'}
-            </div>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={autoUpdateEnabled}
-            onClick={() => onToggleAutoUpdate(!autoUpdateEnabled)}
-            style={{
-              padding: '6px 14px',
-              borderRadius: '999px',
-              border: '1.5px solid',
-              borderColor: autoUpdateEnabled
-                ? 'var(--md-sys-color-primary)'
-                : 'var(--md-sys-color-outline)',
-              backgroundColor: autoUpdateEnabled
-                ? 'var(--md-sys-color-primary)'
-                : 'var(--md-sys-color-surface-container)',
-              color: autoUpdateEnabled ? 'var(--md-sys-color-on-primary)' : 'var(--md-sys-color-on-surface-variant)',
-              fontSize: '12px',
-              fontWeight: 700,
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-              flexShrink: 0,
-            }}
-          >
-            {autoUpdateEnabled ? '✓ চালু আছে' : 'বন্ধ আছে'}
+            <svg width="20" height="20" viewBox="0 0 24 24">
+              <path
+                fill="#4285F4"
+                d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+              />
+              <path
+                fill="#34A853"
+                d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+              />
+              <path
+                fill="#EA4335"
+                d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+              />
+            </svg>
+            <span>{isLoggingIn ? 'অপেক্ষা করুন...' : 'Google দিয়ে লগইন করুন'}</span>
           </button>
-        </div>
-
-        <div
-          style={{
-            padding: '12px',
-            borderRadius: '12px',
-            backgroundColor: 'var(--md-sys-color-surface)',
-            border: '1px solid var(--md-sys-color-outline-variant)',
-            marginBottom: '12px',
-            fontSize: '12px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '6px',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ color: 'var(--md-sys-color-on-surface-variant)' }}>বর্তমান ইনস্টলকৃত ভার্সন:</span>
-            <strong style={{ color: 'var(--md-sys-color-on-surface)' }}>
-              v{toBengaliNum(updateInfo.currentVersion)} (কোড #{toBengaliNum(updateInfo.currentVersionCode)})
-            </strong>
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ color: 'var(--md-sys-color-on-surface-variant)' }}>সর্বশেষ রিলিজ ভার্সন:</span>
-            <strong
-              style={{
-                color: updateInfo.hasUpdate
-                  ? 'var(--md-sys-color-primary)'
-                  : 'var(--md-sys-color-success)',
-              }}
-            >
-              v{toBengaliNum(updateInfo.latestVersion)}{' '}
-              {updateInfo.hasUpdate ? '(নতুন আপডেট আছে!)' : '(আপ-টু-ডেট)'}
-            </strong>
-          </div>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '8px' }}>
-          <button
-            type="button"
-            className="md3-btn-filled"
-            style={{ padding: '10px 12px', fontSize: '12.5px' }}
-            onClick={onOpenUpdateModal}
-          >
-            📲 {updateInfo.hasUpdate ? 'এখনই আপডেট করুন' : 'আপডেট ও পরিবর্তনসমূহ'}
-          </button>
-
-          <button
-            type="button"
-            className="md3-btn-tonal"
-            style={{ padding: '10px 12px', fontSize: '12.5px' }}
-            disabled={isCheckingUpdate}
-            onClick={onCheckForUpdate}
-          >
-            {isCheckingUpdate ? 'চেক হচ্ছে...' : '🔄 আপডেট চেক করুন'}
-          </button>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-          <button
-            type="button"
-            className="md3-btn-outlined"
-            style={{ padding: '8px 10px', fontSize: '11.5px' }}
-            onClick={() => {
-              triggerApkUpdateDownload(updateInfo.apkDownloadUrl);
-              onShowToast('📥 সর্বশেষ APK ডাউনলোড শুরু হয়েছে!');
-            }}
-          >
-            📥 সরাসরি APK ডাউনলোড
-          </button>
-
-          <button
-            type="button"
-            className="md3-btn-outlined"
-            style={{ padding: '8px 10px', fontSize: '11.5px' }}
-            onClick={onSimulateUpdateNotification}
-          >
-            🔔 টেস্ট আপডেট অ্যালার্ট
-          </button>
-        </div>
+        )}
       </div>
 
-      {/* SECTION 3: Data Backup & Restore */}
+      {/* SECTION 2: Manual Backup Only (JSON Export & Import) */}
       <div className="md3-card" style={{ marginBottom: '16px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
           <div
@@ -439,7 +305,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
           <div>
             <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }}>
-              ডেটা ব্যাকআপ ও এক্সপোর্ট হাব
+              ম্যানুয়াল ব্যাকআপ
             </h3>
             <p style={{ margin: 0, fontSize: '12px', color: 'var(--md-sys-color-on-surface-variant)' }}>
               সংরক্ষিত গ্রাহক: <strong style={{ color: 'var(--md-sys-color-primary)' }}>{toBengaliNum(customers.length)}</strong> জন
@@ -447,41 +313,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        {/* JSON Export Option */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: '12px',
-              backgroundColor: 'var(--md-sys-color-surface)',
-              borderRadius: 'var(--md-shape-corner-md)',
-              border: '1px solid var(--md-sys-color-outline-variant)',
-            }}
-          >
-            <div>
-              <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }}>
-                📁 সম্পূর্ণ JSON ব্যাকআপ
-              </div>
-              <div style={{ fontSize: '11.5px', color: 'var(--md-sys-color-on-surface-variant)' }}>
-                অন্য যেকোনো ফোনে রিস্টোর করার জন্য উপযুক্ত
-              </div>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '12px',
+            backgroundColor: 'var(--md-sys-color-surface)',
+            borderRadius: 'var(--md-shape-corner-md)',
+            border: '1px solid var(--md-sys-color-outline-variant)',
+            marginBottom: '14px',
+            gap: '10px',
+          }}
+        >
+          <div>
+            <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }}>
+              📁 ম্যানুয়াল ব্যাকআপ ফাইল (.json)
             </div>
-            <button
-              type="button"
-              className="md3-btn-filled"
-              style={{ width: 'auto', padding: '6px 14px', fontSize: '12px' }}
-              onClick={handleExportJSON}
-            >
-              ডাউনলোড
-            </button>
+            <div style={{ fontSize: '11.5px', color: 'var(--md-sys-color-on-surface-variant)' }}>
+              ফোনে ব্যাকআপ ফাইল ডাউনলোড করে রাখুন
+            </div>
           </div>
+          <button
+            type="button"
+            className="md3-btn-filled"
+            style={{ width: 'auto', padding: '8px 14px', fontSize: '12.5px', flexShrink: 0 }}
+            onClick={handleExportJSON}
+          >
+            ডাউনলোড
+          </button>
         </div>
 
-        {/* Import JSON Backup */}
-        <h4 style={{ margin: '0 0 8px', fontSize: '14px', fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }}>
-          📥 ব্যাকআপ ফাইল ইমপোর্ট করুন (.json)
+        <h4 style={{ margin: '0 0 8px', fontSize: '13.5px', fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }}>
+          📥 ম্যানুয়াল ব্যাকআপ ফাইল ইমপোর্ট (.json)
         </h4>
 
         {!selectedFile ? (
@@ -489,7 +353,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             style={{
               border: '2px dashed var(--md-sys-color-outline)',
               borderRadius: 'var(--md-shape-corner-md)',
-              padding: '20px 14px',
+              padding: '18px 14px',
               textAlign: 'center',
               cursor: 'pointer',
               backgroundColor: isDragging ? 'var(--md-sys-color-primary-container)' : 'var(--md-sys-color-surface)',
@@ -508,12 +372,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               if (file) handleFile(file);
             }}
           >
-            <div style={{ fontSize: '28px', marginBottom: '4px' }}>📂</div>
-            <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }}>
-              ব্যাকআপ ফাইল সিলেক্ট করুন
-            </div>
-            <div style={{ fontSize: '11.5px', color: 'var(--md-sys-color-on-surface-variant)', marginTop: '2px' }}>
-              ক্লিক করুন অথবা ড্রপ করুন (.json ফাইল সমর্থিত)
+            <div style={{ fontSize: '26px', marginBottom: '4px' }}>📂</div>
+            <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }}>
+              ব্যাকআপ ফাইল সিলেক্ট করুন (.json)
             </div>
           </div>
         ) : (
@@ -558,7 +419,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               ✓ ফাইলে {toBengaliNum(selectedFile.customerList.length)} জন গ্রাহকের তথ্য পাওয়া গেছে।
             </div>
 
-            {/* Merge vs Replace selector */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '14px' }}>
               <label
                 style={{
@@ -627,7 +487,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               disabled={isImporting}
               onClick={executeImport}
             >
-              {isImporting ? 'ইমপোর্ট ও সিঙ্ক হচ্ছে...' : 'ইমপোর্ট সম্পন্ন করুন'}
+              {isImporting ? 'ইমপোর্ট হচ্ছে...' : 'ইমপোর্ট সম্পন্ন করুন'}
             </button>
           </div>
         )}
@@ -640,7 +500,131 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         />
       </div>
 
-      {/* SECTION 4: Appearance & App Settings */}
+      {/* SECTION 3: APK Update */}
+      <div className="md3-card" style={{ marginBottom: '16px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '12px' }}>
+          <div
+            style={{
+              width: '44px',
+              height: '44px',
+              borderRadius: '12px',
+              backgroundColor: '#FFFFFF',
+              border: '1px solid var(--md-sys-color-outline-variant)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+              boxShadow: 'var(--md-elevation-1)',
+            }}
+          >
+            <img
+              src="./icon.png"
+              alt="APK Logo"
+              style={{ width: '36px', height: '36px', objectFit: 'contain' }}
+            />
+          </div>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }}>
+                অ্যাপ ভার্সন ও আপডেট
+              </h3>
+              <span
+                style={{
+                  fontSize: '10.5px',
+                  fontWeight: 700,
+                  padding: '2px 8px',
+                  borderRadius: '999px',
+                  backgroundColor: updateInfo.hasUpdate
+                    ? 'var(--md-sys-color-warning-container)'
+                    : 'var(--md-sys-color-primary-container)',
+                  color: updateInfo.hasUpdate
+                    ? 'var(--md-sys-color-warning)'
+                    : 'var(--md-sys-color-primary)',
+                }}
+              >
+                v{toBengaliNum(updateInfo.currentVersion)}
+              </span>
+            </div>
+            <p style={{ margin: '2px 0 0', fontSize: '12px', color: 'var(--md-sys-color-on-surface-variant)' }}>
+              সর্বশেষ ভার্সন: v{toBengaliNum(updateInfo.latestVersion)}{' '}
+              {updateInfo.hasUpdate ? '(নতুন আপডেট আছে!)' : '(আপ-টু-ডেট)'}
+            </p>
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px',
+            padding: '10px 12px',
+            borderRadius: '12px',
+            backgroundColor: 'var(--md-sys-color-surface)',
+            border: '1px solid var(--md-sys-color-outline-variant)',
+            marginBottom: '10px',
+          }}
+        >
+          <div>
+            <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }}>
+              🔄 অটো-আপডেট সিস্টেম
+            </div>
+            <div style={{ fontSize: '11px', color: 'var(--md-sys-color-on-surface-variant)', marginTop: '2px' }}>
+              {autoUpdateEnabled
+                ? 'চালু আছে — নতুন আপডেট এলে স্বয়ংক্রিয়ভাবে জানাবে'
+                : 'বন্ধ আছে — নিজে চেক না করলে আপডেট নোটিফিকেশন আসবে না'}
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={autoUpdateEnabled}
+            onClick={() => onToggleAutoUpdate(!autoUpdateEnabled)}
+            style={{
+              padding: '6px 14px',
+              borderRadius: '999px',
+              border: '1.5px solid',
+              borderColor: autoUpdateEnabled
+                ? 'var(--md-sys-color-primary)'
+                : 'var(--md-sys-color-outline)',
+              backgroundColor: autoUpdateEnabled
+                ? 'var(--md-sys-color-primary)'
+                : 'var(--md-sys-color-surface-container)',
+              color: autoUpdateEnabled ? 'var(--md-sys-color-on-primary)' : 'var(--md-sys-color-on-surface-variant)',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+            }}
+          >
+            {autoUpdateEnabled ? '✓ চালু আছে' : 'বন্ধ আছে'}
+          </button>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+          <button
+            type="button"
+            className="md3-btn-filled"
+            style={{ padding: '10px 12px', fontSize: '12.5px' }}
+            onClick={onOpenUpdateModal}
+          >
+            📲 {updateInfo.hasUpdate ? 'এখনই আপডেট করুন' : 'আপডেট ও পরিবর্তনসমূহ'}
+          </button>
+
+          <button
+            type="button"
+            className="md3-btn-tonal"
+            style={{ padding: '10px 12px', fontSize: '12.5px' }}
+            disabled={isCheckingUpdate}
+            onClick={onCheckForUpdate}
+          >
+            {isCheckingUpdate ? 'চেক হচ্ছে...' : '🔄 আপডেট চেক করুন'}
+          </button>
+        </div>
+      </div>
+
+      {/* SECTION 4: Appearance */}
       <div className="md3-card">
         <h3 style={{ margin: '0 0 12px', fontSize: '16px', fontWeight: 700, color: 'var(--md-sys-color-on-surface)' }}>
           ⚙️ ডিসপ্লে সেটিংস
@@ -685,8 +669,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             lineHeight: 1.5,
           }}
         >
-          বিদ্যুৎ বিল · ভার্সন {toBengaliNum(updateInfo.currentVersion)} (বিল্ড #{toBengaliNum(updateInfo.currentVersionCode)})<br />
-          অফলাইন-ফার্স্ট ও স্বয়ংক্রিয় ফায়ারবেস সিঙ্ক
+          বিদ্যুৎ বিল · ভার্সন {toBengaliNum(updateInfo.currentVersion)} (বিল্ড #{toBengaliNum(updateInfo.currentVersionCode)})
         </div>
       </div>
     </div>

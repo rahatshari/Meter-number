@@ -68,10 +68,9 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
             src={user!.photoURL!}
             alt={user!.displayName || user!.email || 'ব্যবহারকারী'}
             referrerPolicy="no-referrer"
-            crossOrigin="anonymous"
             loading="lazy"
             onError={() => {
-              // Gracefully switch to monogram initial if Google CDN blocks cross-origin or fails
+              // Gracefully switch to monogram initial if Google CDN blocks or fails
               setImgError(true);
             }}
             style={{

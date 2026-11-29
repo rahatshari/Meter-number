@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "642666694691-8p7lbkquki42rn8971duv8859n961irq.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.rahatshari.meternumber",
+            "certificate_hash": "a7f8fb7be5b5e24f6ca243cbf2e76fd9c50cae62"
+          }
+        },
+        {
           "client_id": "642666694691-7jdcvl05jek4drlr0is8ft79immhsrrq.apps.googleusercontent.com",
           "client_type": 3
         }

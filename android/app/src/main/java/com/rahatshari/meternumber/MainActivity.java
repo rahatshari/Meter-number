@@ -1,10 +1,8 @@
 package com.rahatshari.meternumber;
 
-import android.accounts.AccountManager;
 import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
 import android.webkit.CookieManager;
@@ -15,6 +13,13 @@ import android.webkit.WebView;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
+import com.google.android.gms.auth.api.signin.GoogleSignIn;
+import com.google.android.gms.auth.api.signin.GoogleSignInAccount;
+import com.google.android.gms.auth.api.signin.GoogleSignInClient;
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions;
+import com.google.android.gms.auth.api.signin.GoogleSignInStatusCodes;
+import com.google.android.gms.common.api.ApiException;
+import com.google.android.gms.tasks.Task;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -22,13 +27,22 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 
 public class MainActivity extends BridgeActivity {
-    private static final int RC_PICK_GOOGLE_ACCOUNT = 9001;
+    private static final int RC_GOOGLE_SIGN_IN = 9001;
+    private static final String WEB_CLIENT_ID = "642666694691-7jdcvl05jek4drlr0is8ft79immhsrrq.apps.googleusercontent.com";
     private WebView appWebView;
+    private GoogleSignInClient googleSignInClient;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         try {
+            GoogleSignInOptions gso = new GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                .requestIdToken(WEB_CLIENT_ID)
+                .requestEmail()
+                .requestProfile()
+                .build();
+            this.googleSignInClient = GoogleSignIn.getClient(this, gso);
+
             WebView webView = getBridge() != null ? getBridge().getWebView() : null;
             this.appWebView = webView;
             if (webView != null) {
@@ -50,7 +64,7 @@ public class MainActivity extends BridgeActivity {
                 cookieManager.setAcceptCookie(true);
                 cookieManager.setAcceptThirdPartyCookies(webView, true);
 
-                // Register Native In-App APK Downloader, Package Installer & Native Google Account Picker Bridge
+                // Register Native In-App APK Downloader, Package Installer & Native Google Sign-In Bridge
                 AndroidApkUpdater nativeBridge = new AndroidApkUpdater();
                 webView.addJavascriptInterface(nativeBridge, "AndroidApkUpdater");
                 webView.addJavascriptInterface(nativeBridge, "AndroidNativeAuth");
@@ -73,9 +87,7 @@ public class MainActivity extends BridgeActivity {
                 webView.setWebChromeClient(new BridgeWebChromeClient(getBridge()) {
                     @Override
                     public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
-                        // Never open the isolated WebView OAuth login form on Android;
-                        // always launch the phone's Native Android Google Account Picker instead.
-                        startNativeGoogleAccountPicker();
+                        startNativeGoogleSignIn();
                         return false;
                     }
                 });
@@ -85,52 +97,76 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode == RC_PICK_GOOGLE_ACCOUNT) {
-            if (resultCode == Activity.RESULT_OK && data != null) {
-                String email = data.getStringExtra(AccountManager.KEY_ACCOUNT_NAME);
-                if (email != null && !email.trim().isEmpty()) {
+        if (requestCode == RC_GOOGLE_SIGN_IN) {
+            if (data == null && resultCode != Activity.RESULT_OK) {
+                notifyJsGoogleAccountCancelled();
+                return;
+            }
+            try {
+                Task<GoogleSignInAccount> task = GoogleSignIn.getSignedInAccountFromIntent(data);
+                GoogleSignInAccount account = task.getResult(ApiException.class);
+                String idToken = account != null ? account.getIdToken() : null;
+                String email = account != null ? account.getEmail() : null;
+                if (idToken != null && !idToken.trim().isEmpty()) {
+                    notifyJsGoogleSignInSuccess(idToken.trim(), email != null ? email.trim() : "");
+                } else if (email != null && !email.trim().isEmpty()) {
                     notifyJsGoogleAccountPicked(email.trim());
                 } else {
                     notifyJsGoogleAccountCancelled();
                 }
-            } else {
-                notifyJsGoogleAccountCancelled();
+            } catch (ApiException e) {
+                int code = e.getStatusCode();
+                if (code == GoogleSignInStatusCodes.SIGN_IN_CANCELLED || code == GoogleSignInStatusCodes.SIGN_IN_CURRENTLY_IN_PROGRESS || resultCode == Activity.RESULT_CANCELED) {
+                    notifyJsGoogleAccountCancelled();
+                } else {
+                    notifyJsGoogleAccountError("Google Sign-In failed (code " + code + ")");
+                }
+            } catch (Exception e) {
+                notifyJsGoogleAccountError(e.getMessage());
             }
             return;
         }
         super.onActivityResult(requestCode, resultCode, data);
     }
 
-    private void startNativeGoogleAccountPicker() {
+    private void startNativeGoogleSignIn() {
         runOnUiThread(() -> {
             try {
-                Intent intent;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    intent = AccountManager.newChooseAccountIntent(
-                        null,
-                        null,
-                        new String[]{"com.google"},
-                        null,
-                        null,
-                        null,
-                        null
-                    );
-                } else {
-                    intent = AccountManager.newChooseAccountIntent(
-                        null,
-                        null,
-                        new String[]{"com.google"},
-                        false,
-                        null,
-                        null,
-                        null,
-                        null
-                    );
+                if (googleSignInClient == null) {
+                    GoogleSignInOptions gso = new GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                        .requestIdToken(WEB_CLIENT_ID)
+                        .requestEmail()
+                        .requestProfile()
+                        .build();
+                    googleSignInClient = GoogleSignIn.getClient(MainActivity.this, gso);
                 }
-                startActivityForResult(intent, RC_PICK_GOOGLE_ACCOUNT);
+                // Sign out cached selection first so account chooser always lets user pick any Google account
+                googleSignInClient.signOut().addOnCompleteListener(this, task -> {
+                    try {
+                        Intent signInIntent = googleSignInClient.getSignInIntent();
+                        startActivityForResult(signInIntent, RC_GOOGLE_SIGN_IN);
+                    } catch (Exception e) {
+                        notifyJsGoogleAccountError(e.getMessage());
+                    }
+                });
             } catch (Exception e) {
                 notifyJsGoogleAccountError(e.getMessage());
             }
+        });
+    }
+
+    private void notifyJsGoogleSignInSuccess(final String idToken, final String email) {
+        if (appWebView == null) return;
+        final String safeToken = idToken == null ? "" : idToken.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "").trim();
+        final String safeEmail = email == null ? "" : email.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "").trim();
+        appWebView.post(() -> {
+            try {
+                appWebView.evaluateJavascript(
+                    "if(window.__onNativeGoogleSignInSuccess){window.__onNativeGoogleSignInSuccess('" + safeToken + "','" + safeEmail + "');}" +
+                    "else if(window.__onNativeGoogleAccountPicked){window.__onNativeGoogleAccountPicked('" + safeEmail + "');}",
+                    null
+                );
+            } catch (Exception ignored) {}
         });
     }
 
@@ -334,8 +370,13 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public void signInWithGoogle() {
+            startNativeGoogleSignIn();
+        }
+
+        @JavascriptInterface
         public void pickGoogleAccount() {
-            startNativeGoogleAccountPicker();
+            startNativeGoogleSignIn();
         }
 
         @JavascriptInterface

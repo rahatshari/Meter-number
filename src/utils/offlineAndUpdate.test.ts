@@ -308,4 +308,75 @@ test('recordUserLinkedUid keeps all UIDs for same Gmail and mergeCustomerLists u
   assert.equal(merged[1].id, '102');
 });
 
+test('20-day post-dueDate cycle keeps customer Paid until 20 days after dueDate, then marks Unpaid (বকেয়া)', async () => {
+  const {
+    getActiveBillCycleKey,
+    isCustomerPaidThisMonth,
+    isCustomerDueTodayOrOverdue,
+    getCountdownStatus,
+    compareCycleKeys,
+  } = await import('./bengali');
+
+  // Case 1: dueDate = 15 (November 15 + 20 days = December 5)
+  const cust15: Customer = {
+    ...sampleCustomerA,
+    dueDate: '১৫', // Bengali numerals also supported
+    lastPaidMonth: '2026-11',
+  };
+
+  // Nov 12, Nov 20, Dec 1, Dec 4 -> STILL Paid (পরিশোধিত)
+  assert.equal(isCustomerPaidThisMonth(cust15, new Date(2026, 10, 12, 10, 0, 0)), true);
+  assert.equal(isCustomerPaidThisMonth(cust15, new Date(2026, 10, 20, 10, 0, 0)), true);
+  assert.equal(isCustomerPaidThisMonth(cust15, new Date(2026, 11, 1, 10, 0, 0)), true);
+  assert.equal(isCustomerPaidThisMonth(cust15, new Date(2026, 11, 4, 23, 59, 0)), true);
+
+  const paidBanner = getCountdownStatus(cust15.dueDate, true, new Date(2026, 11, 1, 10, 0, 0));
+  assert.equal(paidBanner?.type, 'paid');
+  assert.ok(paidBanner?.message.includes('৫ ডিসেম্বর'));
+
+  // Exactly 20 days after Nov 15 -> Dec 5 00:00:00 -> becomes বকেয়া again!
+  assert.equal(getActiveBillCycleKey('15', new Date(2026, 11, 5, 0, 0, 0)), '2026-12');
+  assert.equal(isCustomerPaidThisMonth(cust15, new Date(2026, 11, 5, 0, 0, 0)), false);
+  // Not overdue yet on Dec 5 (due date is Dec 15)
+  assert.equal(isCustomerDueTodayOrOverdue(cust15, new Date(2026, 11, 5, 12, 0, 0)), false);
+  // Overdue on Dec 15+ if still unpaid
+  assert.equal(isCustomerDueTodayOrOverdue(cust15, new Date(2026, 11, 16, 12, 0, 0)), true);
+
+  // Case 2: dueDate = 5 (November 5 + 20 days = November 25)
+  const cust5: Customer = {
+    ...sampleCustomerB,
+    dueDate: '5',
+    lastPaidMonth: '2026-11',
+  };
+  assert.equal(isCustomerPaidThisMonth(cust5, new Date(2026, 10, 24, 23, 59, 0)), true);
+  assert.equal(isCustomerPaidThisMonth(cust5, new Date(2026, 10, 25, 0, 0, 0)), false);
+  assert.equal(getActiveBillCycleKey('5', new Date(2026, 10, 26, 10, 0, 0)), '2026-12');
+
+  // Numeric cycle comparison fixes "2026-10" vs "2026-9"
+  assert.ok(compareCycleKeys('2026-10', '2026-9') > 0);
+});
+
+test('sanitizeFirestoreDocId and buildUserCustomerPayload produce valid Firestore documents', async () => {
+  const { sanitizeFirestoreDocId, buildUserCustomerPayload } = await import('./accountUnifier');
+
+  assert.equal(sanitizeFirestoreDocId('17312345.67'), '17312345_67');
+  const payload = buildUserCustomerPayload(
+    {
+      id: '17312345.67',
+      name: '',
+      father: '',
+      address: '',
+      mobile: '01700000000',
+      sms: '1030000000001',
+      dueDate: '18',
+      lastPaidMonth: '2026-11',
+    },
+    'uid_google_1'
+  );
+  assert.equal(payload.id, '17312345_67');
+  assert.equal(payload.name, '1030000000001');
+  assert.equal(payload.userId, 'uid_google_1');
+});
+
+
 

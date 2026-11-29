@@ -1,160 +1,46 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { AuthTab, EmailAuthMode } from '../types';
-import {
-  recordSavedGmailAccount,
-  normalizeGmailInput,
-} from '../utils/authHelpers';
+import React, { useState, useEffect } from 'react';
 
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   onGoogleLogin: () => Promise<void>;
-  onEmailLogin: (email: string, pass: string) => Promise<void>;
-  onEmailRegister: (email: string, pass: string, fullName?: string) => Promise<void>;
-  onForgotPassword: (email: string) => Promise<void>;
-  onShowToast: (msg: string) => void;
-  initialTab?: AuthTab;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
   onClose,
   onGoogleLogin,
-  onEmailLogin,
-  onEmailRegister,
-  onForgotPassword,
-  onShowToast,
 }) => {
-  const [emailMode, setEmailMode] = useState<EmailAuthMode>('login');
-  const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [resetSent, setResetSent] = useState(false);
-  const [helperNotice, setHelperNotice] = useState<{
-    type: 'info' | 'warning' | 'success';
-    text: string;
-  } | null>(null);
-
-  const emailInputRef = useRef<HTMLInputElement>(null);
+  const [errorText, setErrorText] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
-      setHelperNotice(null);
-      setResetSent(false);
-      setFullName('');
-      setEmail('');
-      setPassword('');
+      setErrorText(null);
+      setIsLoading(false);
     }
   }, [isOpen]);
 
   if (!isOpen) return null;
 
-  // METHOD 1: "Continue with Google"
   const handleGoogleClick = async () => {
     setIsLoading(true);
-    setHelperNotice(null);
+    setErrorText(null);
     try {
       await onGoogleLogin();
       onClose();
     } catch (err: any) {
       const errCode = err?.code || '';
-      if (errCode === 'auth/popup-closed-by-user') {
+      if (
+        errCode === 'auth/popup-closed-by-user' ||
+        errCode === 'auth/cancelled-popup-request'
+      ) {
         setIsLoading(false);
         return;
       }
-
-      setHelperNotice({
-        type: 'info',
-        text: 'পপআপ উইন্ডো চালু করা যায়নি। নিচের ফর্মে আপনার ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন।',
-      });
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  // METHOD 2: Standard Email & Password (Sign In / Sign Up)
-  const handleEmailPasswordSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanEmail = normalizeGmailInput(email);
-
-    if (!cleanEmail) {
-      onShowToast('দয়া করে আপনার Gmail বা ইমেইল ঠিকানা লিখুন');
-      emailInputRef.current?.focus();
-      return;
-    }
-
-    if (emailMode === 'register' && !fullName.trim()) {
-      onShowToast('দয়া করে আপনার নাম লিখুন');
-      return;
-    }
-
-    if (!password || password.length < 6) {
-      onShowToast('পাসওয়ার্ড কমপক্ষে ৬ অক্ষরের হতে হবে');
-      return;
-    }
-
-    setIsLoading(true);
-    setHelperNotice(null);
-    try {
-      if (emailMode === 'login') {
-        await onEmailLogin(cleanEmail, password);
-      } else {
-        await onEmailRegister(cleanEmail, password, fullName.trim());
-      }
-      recordSavedGmailAccount(cleanEmail);
-      onClose();
-    } catch (err: any) {
-      const code = err?.code || '';
-      if (
-        code === 'auth/wrong-password' ||
-        code === 'auth/invalid-credential' ||
-        code === 'auth/user-not-found'
-      ) {
-        setHelperNotice({
-          type: 'warning',
-          text: 'ইমেইল বা পাসওয়ার্ড মেলেনি। সঠিক তথ্য দিন অথবা পাসওয়ার্ড রিসেট করুন।',
-        });
-      } else if (code === 'auth/email-already-in-use') {
-        setHelperNotice({
-          type: 'info',
-          text: 'এই Gmail দিয়ে আগেই অ্যাকাউন্ট খোলা আছে। অনুগ্রহ করে "লগইন করুন" ট্যাব থেকে লগইন করুন।',
-        });
-        setEmailMode('login');
-      } else {
-        setHelperNotice({
-          type: 'warning',
-          text: 'লগইন সম্পন্ন হয়নি। অনুগ্রহ করে তথ্য যাচাই করে আবার চেষ্টা করুন।',
-        });
-      }
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  // Forgot Password handler
-  const handleForgot = async () => {
-    const cleanEmail = normalizeGmailInput(email);
-    if (!cleanEmail) {
-      onShowToast('পাসওয়ার্ড রিসেট করতে প্রথমে Gmail ঠিকানাটি বক্সে লিখুন');
-      emailInputRef.current?.focus();
-      return;
-    }
-    setIsLoading(true);
-    setHelperNotice(null);
-    try {
-      await onForgotPassword(cleanEmail);
-      setResetSent(true);
-      setHelperNotice({
-        type: 'success',
-        text: `✓ আপনার ${cleanEmail} ঠিকানায় পাসওয়ার্ড রিসেট লিংক পাঠানো হয়েছে! আপনার Gmail ইনবক্স বা Spam ফোল্ডার চেক করুন।`,
-      });
-    } catch {
-      setHelperNotice({
-        type: 'warning',
-        text: 'রিসেট লিংক পাঠানো যায়নি। এই Gmail দিয়ে আগে অ্যাকাউন্ট খোলা হয়েছে কি না তা নিশ্চিত করুন।',
-      });
+      setErrorText(
+        'Google লগইন সম্পন্ন হয়নি। ইন্টারনেট সংযোগ চেক করে আবার চেষ্টা করুন।'
+      );
     } finally {
       setIsLoading(false);
     }
@@ -164,7 +50,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     <div className="md3-overlay" onClick={onClose}>
       <div
         className="md3-sheet"
-        style={{ maxWidth: '430px', maxHeight: '92vh', overflowY: 'auto' }}
+        style={{ maxWidth: '400px' }}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -172,26 +58,25 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       >
         <div className="md3-drag-handle" />
 
-        {/* App Brand & Standard Login Header */}
-        <div style={{ textAlign: 'center', marginBottom: '14px' }}>
+        <div style={{ textAlign: 'center', marginBottom: '18px' }}>
           <div
             style={{
-              width: '48px',
-              height: '48px',
-              borderRadius: '14px',
+              width: '54px',
+              height: '54px',
+              borderRadius: '16px',
               backgroundColor: '#FFFFFF',
               border: '1.5px solid var(--md-sys-color-outline-variant)',
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
-              marginBottom: '8px',
+              marginBottom: '10px',
               boxShadow: 'var(--md-elevation-1)',
             }}
           >
             <img
               src="./icon.png"
               alt="বিদ্যুৎ বিল"
-              style={{ width: '38px', height: '38px', objectFit: 'contain' }}
+              style={{ width: '42px', height: '42px', objectFit: 'contain' }}
             />
           </div>
 
@@ -199,398 +84,97 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             id="auth-modal-title"
             style={{
               margin: 0,
-              fontSize: '19px',
+              fontSize: '18.5px',
               fontWeight: 700,
               color: 'var(--md-sys-color-on-surface)',
             }}
           >
-            অ্যাকাউন্ট সাইন ইন ও ক্লাউড সিঙ্ক
+            Google দিয়ে লগইন করুন
           </h3>
           <p
             style={{
-              margin: '4px 0 0',
-              fontSize: '12px',
+              margin: '6px 0 0',
+              fontSize: '12.5px',
               color: 'var(--md-sys-color-on-surface-variant)',
+              lineHeight: 1.45,
             }}
           >
-            Google অ্যাকাউন্ট অথবা ইমেইল ও পাসওয়ার্ড দিয়ে লগইন করুন
+            আপনার Google অ্যাকাউন্ট সংযুক্ত করলে সকল গ্রাহকের তথ্য স্বয়ংক্রিয়ভাবে ক্লাউডে সুরক্ষিত থাকবে।
           </p>
         </div>
 
-        {/* Alert / Feedback Banner */}
-        {helperNotice && (
+        {errorText && (
           <div
             style={{
               padding: '10px 12px',
               borderRadius: '10px',
-              backgroundColor:
-                helperNotice.type === 'warning'
-                  ? '#FEF2F2'
-                  : helperNotice.type === 'success'
-                  ? '#F0FDF4'
-                  : 'var(--md-sys-color-primary-container)',
-              color:
-                helperNotice.type === 'warning'
-                  ? '#991B1B'
-                  : helperNotice.type === 'success'
-                  ? '#166534'
-                  : 'var(--md-sys-color-on-primary-container)',
+              backgroundColor: 'var(--md-sys-color-error-container)',
+              color: 'var(--md-sys-color-on-error-container)',
+              border: '1px solid var(--md-sys-color-error)',
               fontSize: '12px',
               lineHeight: 1.45,
-              marginBottom: '12px',
-              border: `1px solid ${
-                helperNotice.type === 'warning'
-                  ? '#F87171'
-                  : helperNotice.type === 'success'
-                  ? '#86EFAC'
-                  : 'var(--md-sys-color-primary)'
-              }`,
-            }}
-          >
-            {helperNotice.text}
-          </div>
-        )}
-
-        {/* ============================================================
-            METHOD 1: CONTINUE WITH GOOGLE (1-CLICK GOOGLE SIGN-IN)
-            ============================================================ */}
-        <div style={{ marginBottom: '12px' }}>
-          <button
-            type="button"
-            disabled={isLoading}
-            onClick={handleGoogleClick}
-            style={{
-              width: '100%',
-              height: '46px',
-              borderRadius: '12px',
-              border: '1.5px solid var(--md-sys-color-outline)',
-              backgroundColor: 'var(--md-sys-color-surface)',
-              color: 'var(--md-sys-color-on-surface)',
-              fontSize: '13.5px',
-              fontWeight: 700,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '10px',
-              cursor: isLoading ? 'wait' : 'pointer',
-              boxShadow: 'var(--md-elevation-1)',
-              transition: 'all 0.15s ease',
-            }}
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24">
-              <path
-                fill="#4285F4"
-                d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-              />
-              <path
-                fill="#34A853"
-                d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-              />
-              <path
-                fill="#FBBC05"
-                d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-              />
-              <path
-                fill="#EA4335"
-                d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-              />
-            </svg>
-            <span>Google দিয়ে চালিয়ে যান (Continue with Google)</span>
-          </button>
-        </div>
-
-
-
-        {/* ============================================================
-            DIVIDER: অথবা ইমেইল ও পাসওয়ার্ড দিয়ে
-            ============================================================ */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '10px',
-            margin: '12px 0',
-          }}
-        >
-          <div
-            style={{
-              flex: 1,
-              height: '1px',
-              backgroundColor: 'var(--md-sys-color-outline-variant)',
-            }}
-          />
-          <span
-            style={{
-              fontSize: '11.5px',
-              fontWeight: 600,
-              color: 'var(--md-sys-color-on-surface-variant)',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            অথবা ইমেইল ও পাসওয়ার্ড দিয়ে
-          </span>
-          <div
-            style={{
-              flex: 1,
-              height: '1px',
-              backgroundColor: 'var(--md-sys-color-outline-variant)',
-            }}
-          />
-        </div>
-
-
-        {/* ============================================================
-            METHOD 2: STANDARD EMAIL & PASSWORD (SIGN IN / SIGN UP)
-            ============================================================ */}
-        <div
-          style={{
-            backgroundColor: 'var(--md-sys-color-surface)',
-            border: '1px solid var(--md-sys-color-outline-variant)',
-            borderRadius: '16px',
-            padding: '14px',
-            marginBottom: '12px',
-          }}
-        >
-          {/* Segmented Tabs: লগইন করুন (Sign In) | নতুন অ্যাকাউন্ট (Sign Up) */}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr',
-              gap: '4px',
-              backgroundColor: 'var(--md-sys-color-surface-container-high)',
-              padding: '3px',
-              borderRadius: '10px',
               marginBottom: '14px',
             }}
           >
-            <button
-              type="button"
-              onClick={() => {
-                setEmailMode('login');
-                setHelperNotice(null);
-              }}
-              style={{
-                padding: '8px 6px',
-                border: 'none',
-                borderRadius: '8px',
-                fontSize: '12.5px',
-                fontWeight: 700,
-                backgroundColor:
-                  emailMode === 'login' ? 'var(--md-sys-color-surface)' : 'transparent',
-                color:
-                  emailMode === 'login'
-                    ? 'var(--md-sys-color-primary)'
-                    : 'var(--md-sys-color-on-surface-variant)',
-                boxShadow: emailMode === 'login' ? 'var(--md-elevation-1)' : 'none',
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              লগইন করুন (Sign In)
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setEmailMode('register');
-                setHelperNotice(null);
-              }}
-              style={{
-                padding: '8px 6px',
-                border: 'none',
-                borderRadius: '8px',
-                fontSize: '12.5px',
-                fontWeight: 700,
-                backgroundColor:
-                  emailMode === 'register' ? 'var(--md-sys-color-surface)' : 'transparent',
-                color:
-                  emailMode === 'register'
-                    ? 'var(--md-sys-color-primary)'
-                    : 'var(--md-sys-color-on-surface-variant)',
-                boxShadow: emailMode === 'register' ? 'var(--md-elevation-1)' : 'none',
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              নতুন অ্যাকাউন্ট (Sign Up)
-            </button>
+            {errorText}
           </div>
+        )}
 
-          <form onSubmit={handleEmailPasswordSubmit}>
-            {/* Full Name input (shown only on Sign Up) */}
-            {emailMode === 'register' && (
-              <div className="md3-text-field" style={{ marginBottom: '10px' }}>
-                <label>আপনার নাম *</label>
-                <input
-                  type="text"
-                  className="md3-input"
-                  placeholder="আপনার পূর্ণ নাম লিখুন"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  required
-                />
-              </div>
-            )}
+        <button
+          type="button"
+          disabled={isLoading}
+          onClick={handleGoogleClick}
+          style={{
+            width: '100%',
+            height: '48px',
+            borderRadius: '12px',
+            border: '1.5px solid var(--md-sys-color-outline)',
+            backgroundColor: 'var(--md-sys-color-surface)',
+            color: 'var(--md-sys-color-on-surface)',
+            fontSize: '14px',
+            fontWeight: 700,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '10px',
+            cursor: isLoading ? 'wait' : 'pointer',
+            boxShadow: 'var(--md-elevation-1)',
+            marginBottom: '10px',
+          }}
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24">
+            <path
+              fill="#4285F4"
+              d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+            />
+            <path
+              fill="#34A853"
+              d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+            />
+            <path
+              fill="#FBBC05"
+              d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+            />
+            <path
+              fill="#EA4335"
+              d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+            />
+          </svg>
+          <span>{isLoading ? 'অপেক্ষা করুন...' : 'Google দিয়ে লগইন করুন'}</span>
+        </button>
 
-            {/* Gmail / Email input */}
-            <div className="md3-text-field" style={{ marginBottom: '10px' }}>
-              <label>Gmail / ইমেইল ঠিকানা *</label>
-              <input
-                ref={emailInputRef}
-                type="text"
-                inputMode="email"
-                autoCapitalize="none"
-                autoCorrect="off"
-                className="md3-input"
-                placeholder="যেমন: example@gmail.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-              />
-            </div>
-
-            {/* Password input */}
-            <div className="md3-text-field" style={{ marginBottom: '8px' }}>
-              <label>
-                {emailMode === 'register' ? 'নতুন পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর) *' : 'পাসওয়ার্ড *'}
-              </label>
-              <div style={{ position: 'relative' }}>
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  className="md3-input"
-                  placeholder={
-                    emailMode === 'register'
-                      ? 'কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড দিন'
-                      : 'আপনার পাসওয়ার্ড লিখুন'
-                  }
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  minLength={6}
-                  style={{ paddingRight: '42px' }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  title={showPassword ? 'পাসওয়ার্ড লুকান' : 'পাসওয়ার্ড দেখুন'}
-                  style={{
-                    position: 'absolute',
-                    right: '10px',
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    background: 'none',
-                    border: 'none',
-                    cursor: 'pointer',
-                    fontSize: '15px',
-                    padding: '4px',
-                  }}
-                >
-                  {showPassword ? '👁️' : '🔒'}
-                </button>
-              </div>
-            </div>
-
-            {/* Forgot Password link (shown on Sign In) */}
-            {emailMode === 'login' && (
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'flex-end',
-                  marginBottom: '12px',
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={handleForgot}
-                  disabled={isLoading}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    fontSize: '11.5px',
-                    fontWeight: 700,
-                    color: 'var(--md-sys-color-primary)',
-                    cursor: 'pointer',
-                    padding: '2px 0',
-                  }}
-                >
-                  {resetSent
-                    ? '✓ রিসেট লিংক পাঠানো হয়েছে (আবার পাঠান)'
-                    : 'পাসওয়ার্ড ভুলে গেছেন? রিসেট লিংক পাঠান'}
-                </button>
-              </div>
-            )}
-
-            {/* Submit Button */}
-            <button
-              type="submit"
-              className="md3-btn-filled"
-              disabled={isLoading}
-              style={{
-                width: '100%',
-                height: '46px',
-                fontSize: '14px',
-                fontWeight: 700,
-                borderRadius: '12px',
-                marginTop: emailMode === 'register' ? '6px' : 0,
-              }}
-            >
-              {isLoading
-                ? 'অপেক্ষা করুন...'
-                : emailMode === 'login'
-                ? 'লগইন করুন'
-                : 'নতুন অ্যাকাউন্ট তৈরি করুন'}
-            </button>
-          </form>
-
-          {/* Mode Toggle Footer Helper */}
-          <div style={{ textAlign: 'center', marginTop: '10px' }}>
-            <button
-              type="button"
-              onClick={() => {
-                setEmailMode(emailMode === 'login' ? 'register' : 'login');
-                setHelperNotice(null);
-              }}
-              style={{
-                background: 'none',
-                border: 'none',
-                fontSize: '12px',
-                fontWeight: 600,
-                color: 'var(--md-sys-color-primary)',
-                cursor: 'pointer',
-                padding: '4px',
-              }}
-            >
-              {emailMode === 'login'
-                ? 'নতুন ব্যবহারকারী? নতুন অ্যাকাউন্ট তৈরি করুন →'
-                : 'আগে থেকেই অ্যাকাউন্ট আছে? লগইন করুন →'}
-            </button>
-          </div>
-        </div>
-
-        {/* Offline notice & Close button */}
-        <div style={{ textAlign: 'center', marginTop: '4px' }}>
-          <p
-            style={{
-              margin: '0 0 6px',
-              fontSize: '11px',
-              color: 'var(--md-sys-color-on-surface-variant)',
-            }}
-          >
-            ✓ লগইন ছাড়াও আপনার মোবাইলে সব হিসাব ১০০% নিরাপদ ও অফলাইনে সচল থাকবে।
-          </p>
-          <button
-            type="button"
-            className="md3-btn-outlined"
-            style={{
-              width: '100%',
-              borderColor: 'transparent',
-              color: 'var(--md-sys-color-on-surface-variant)',
-            }}
-            onClick={onClose}
-          >
-            পরে লগইন করব / অফলাইনে চলুন
-          </button>
-        </div>
+        <button
+          type="button"
+          className="md3-btn-outlined"
+          style={{
+            width: '100%',
+            borderColor: 'transparent',
+            color: 'var(--md-sys-color-on-surface-variant)',
+          }}
+          onClick={onClose}
+        >
+          বন্ধ করুন
+        </button>
       </div>
     </div>
   );

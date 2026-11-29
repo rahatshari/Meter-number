@@ -1,6 +1,10 @@
 import React from 'react';
 import { Customer } from '../types';
-import { toBengaliNum, isCustomerPaidThisMonth, toEnglishNum } from '../utils/bengali';
+import {
+  toBengaliNum,
+  isCustomerPaidThisMonth,
+  isCustomerDueTodayOrOverdue,
+} from '../utils/bengali';
 import { CustomerCard } from './CustomerCard';
 import { AppUpdateInfo, cleanChangelogItems } from '../utils/appUpdater';
 
@@ -38,13 +42,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const paidCustomers = customers.filter((c) => isCustomerPaidThisMonth(c)).length;
   const unpaidCustomers = totalCustomers - paidCustomers;
 
-  // Due today or already overdue in the current month
-  const todayDate = new Date().getDate();
-  const dueTodayOrOverdue = customers.filter((c) => {
-    if (isCustomerPaidThisMonth(c)) return false;
-    const dueDay = parseInt(toEnglishNum(String(c.dueDate || '')), 10);
-    return !isNaN(dueDay) && dueDay <= todayDate;
-  }).length;
+  // Due today or already overdue in the customer's active billing cycle
+  const dueTodayOrOverdue = customers.filter((c) => isCustomerDueTodayOrOverdue(c)).length;
 
   const paidPercentage = totalCustomers > 0 ? Math.round((paidCustomers / totalCustomers) * 100) : 0;
 
@@ -413,7 +412,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
             <span style={{ fontSize: '20px' }}>⚠️</span>
             <div style={{ fontSize: '13px', color: 'var(--md-sys-color-on-error-container)', lineHeight: 1.4 }}>
-              <strong>{toBengaliNum(dueTodayOrOverdue)} জন</strong> গ্রাহকের চলতি মাসের বিলের সময় ইতিমধ্যে শেষ হয়েছে!
+              <strong>{toBengaliNum(dueTodayOrOverdue)} জন</strong> গ্রাহকের বিলের শেষ তারিখ ইতিমধ্যে অতিক্রান্ত হয়েছে!
             </div>
           </div>
           <button
@@ -472,7 +471,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <polyline points="7 10 12 15 17 10" />
             <line x1="12" y1="15" x2="12" y2="3" />
           </svg>
-          ব্যাকআপ হাব
+          ম্যানুয়াল ব্যাকআপ
         </button>
       </div>
 

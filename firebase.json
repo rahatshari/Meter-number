@@ -1,0 +1,12 @@
+{
+  "firestore": [
+    {
+      "database": "(default)",
+      "rules": "firestore.rules"
+    },
+    {
+      "database": "ai-studio-meternumber-2515ec78-5a9b-4b16-b5e3-38c4c14aebd1",
+      "rules": "firestore.rules"
+    }
+  ]
+}
