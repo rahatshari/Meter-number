@@ -52,6 +52,26 @@ export function getUserScopeKey(
   return (user.uid || 'guest').replace(/[^a-z0-9]/g, '_');
 }
 
+const ACTIVE_SCOPE_STORAGE_KEY = 'biddut_active_user_scope';
+
+export function getPersistedActiveScopeKey(): string {
+  if (typeof localStorage === 'undefined') return 'guest';
+  try {
+    return localStorage.getItem(ACTIVE_SCOPE_STORAGE_KEY) || 'guest';
+  } catch {
+    return 'guest';
+  }
+}
+
+export function setPersistedActiveScopeKey(scopeKey: string): void {
+  if (typeof localStorage === 'undefined' || !scopeKey) return;
+  try {
+    localStorage.setItem(ACTIVE_SCOPE_STORAGE_KEY, scopeKey);
+  } catch {
+    // ignore storage error
+  }
+}
+
 /**
  * Tracks the last Firebase UID that populated the local cache for a given email scopeKey.
  * Used to detect when a user switches between two login methods (e.g. Password <-> Only Gmail)

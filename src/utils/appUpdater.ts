@@ -14,6 +14,8 @@ declare global {
   interface Window {
     AndroidApkUpdater?: {
       isNativeApk?: () => boolean;
+      getInstalledVersionName?: () => string;
+      getInstalledVersionCode?: () => number;
       downloadAndInstall?: (apkUrl: string) => void;
       signInWithGoogle?: () => void;
       pickGoogleAccount?: () => void;
@@ -21,6 +23,8 @@ declare global {
     };
     AndroidNativeAuth?: {
       isNativeApk?: () => boolean;
+      getInstalledVersionName?: () => string;
+      getInstalledVersionCode?: () => number;
       signInWithGoogle?: () => void;
       pickGoogleAccount?: () => void;
       saveBackupToGoogleDrive?: (jsonContent: string, fileName: string) => void;
@@ -39,19 +43,70 @@ declare global {
 
 const envMeta = (import.meta as unknown as { env?: Record<string, string | undefined> }).env || {};
 
-export const APP_VERSION: string = envMeta.VITE_APP_VERSION || '2.0.1';
-export const APP_VERSION_CODE: number = Number(envMeta.VITE_APP_VERSION_CODE || 101);
+const BUILD_VERSION: string = envMeta.VITE_APP_VERSION || '2.0.1';
+const BUILD_VERSION_CODE: number = Number(envMeta.VITE_APP_VERSION_CODE || 101);
 export const GITHUB_REPO: string = envMeta.VITE_GITHUB_REPO || 'rahatshari/Meter-number';
 
 export const DEFAULT_APK_DOWNLOAD_URL = `https://github.com/${GITHUB_REPO}/releases/latest/download/Biddut-Bill-latest.apk`;
 export const DEFAULT_RELEASE_PAGE_URL = `https://github.com/${GITHUB_REPO}/releases/latest`;
+export const REMOTE_PAGES_VERSION_JSON_URL = `https://rahatshari.github.io/Meter-number/version.json`;
 
 const AUTO_UPDATE_STORAGE_KEY = 'biddut_bill_auto_update_enabled';
+const DOWNLOADED_VERSION_CODE_KEY = 'biddut_last_downloaded_apk_code';
 
 /**
- * Checks whether automatic update checking & prompting is enabled.
- * Defaults to true so users get updates automatically unless they turn it off.
+ * Reads the real installed APK version directly from Android PackageManager when inside the APK,
+ * guaranteeing that after an update is installed it never reports a stale cached JS version!
  */
+export function getRuntimeAppVersion(): string {
+  if (typeof window !== 'undefined') {
+    try {
+      const nativeVer = window.AndroidApkUpdater?.getInstalledVersionName?.();
+      if (nativeVer && String(nativeVer).trim()) {
+        return String(nativeVer).trim().replace(/^[vV]/, '');
+      }
+    } catch {
+      // fallback to build version
+    }
+  }
+  return BUILD_VERSION;
+}
+
+export function getRuntimeAppVersionCode(): number {
+  if (typeof window !== 'undefined') {
+    try {
+      const nativeCode = window.AndroidApkUpdater?.getInstalledVersionCode?.();
+      if (typeof nativeCode === 'number' && nativeCode > 0) {
+        return nativeCode;
+      }
+    } catch {
+      // fallback to build code
+    }
+  }
+  return BUILD_VERSION_CODE;
+}
+
+export const APP_VERSION: string = getRuntimeAppVersion();
+export const APP_VERSION_CODE: number = getRuntimeAppVersionCode();
+
+export function markVersionDownloadedInSession(versionCode: number): void {
+  if (typeof sessionStorage === 'undefined' || !versionCode) return;
+  try {
+    sessionStorage.setItem(DOWNLOADED_VERSION_CODE_KEY, String(versionCode));
+  } catch {
+    // ignore
+  }
+}
+
+export function wasVersionDownloadedInSession(versionCode: number): boolean {
+  if (typeof sessionStorage === 'undefined' || !versionCode) return false;
+  try {
+    return Number(sessionStorage.getItem(DOWNLOADED_VERSION_CODE_KEY) || 0) >= versionCode;
+  } catch {
+    return false;
+  }
+}
+
 export function isAutoUpdateEnabled(): boolean {
   if (typeof localStorage === 'undefined') return true;
   try {
@@ -63,9 +118,6 @@ export function isAutoUpdateEnabled(): boolean {
   }
 }
 
-/**
- * Enables or disables automatic updates.
- */
 export function setAutoUpdateEnabled(enabled: boolean): void {
   if (typeof localStorage === 'undefined') return;
   try {
@@ -75,9 +127,6 @@ export function setAutoUpdateEnabled(enabled: boolean): void {
   }
 }
 
-/**
- * Returns true if running inside the installed Android APK with native updater support.
- */
 export function isNativeAndroidApk(): boolean {
   return (
     typeof window !== 'undefined' &&
@@ -86,9 +135,6 @@ export function isNativeAndroidApk(): boolean {
   );
 }
 
-/**
- * Parses a semantic version string (e.g. "v2.0.15" or "2.0.15") into numeric parts [2, 0, 15].
- */
 export function parseVersionParts(versionStr: string): number[] {
   if (!versionStr) return [0, 0, 0];
   const cleaned = String(versionStr).trim().replace(/^[vV]/, '').split('-')[0];
@@ -100,9 +146,6 @@ export function parseVersionParts(versionStr: string): number[] {
   return parts;
 }
 
-/**
- * Determines whether remoteVersion / remoteVersionCode is strictly newer than currentVersion / currentVersionCode.
- */
 export function isNewerVersion(
   currentVersion: string,
   remoteVersion: string,
@@ -132,10 +175,6 @@ export function isNewerVersion(
   return false;
 }
 
-/**
- * Cleans raw release notes markdown/text into a single clean list of change strings,
- * stripping out headers, signature lines, SHA1 hashes, and boilerplate instructions.
- */
 export function cleanChangelogItems(notesText: string): string[] {
   if (!notesText) return [];
   const rawLines = notesText
@@ -146,7 +185,6 @@ export function cleanChangelogItems(notesText: string): string[] {
   const cleaned: string[] = [];
   for (const line of rawLines) {
     if (line.startsWith('#') || line.startsWith('---')) continue;
-    // Strip markdown bold and leading bullet symbols
     const text = line
       .replace(/^[•\-\*]\s*/, '')
       .replace(/\*\*/g, '')
@@ -155,7 +193,6 @@ export function cleanChangelogItems(notesText: string): string[] {
 
     if (!text) continue;
 
-    // Skip boilerplate headers, signature lines, or download instructions
     const lower = text.toLowerCase();
     if (
       lower.includes('same signature') ||
@@ -177,12 +214,19 @@ export function cleanChangelogItems(notesText: string): string[] {
 }
 
 /**
- * Checks GitHub Releases API and version.json for a newer APK release.
+ * Checks for a newer APK release using:
+ * 1. GitHub Releases `/releases/latest` (guaranteed completed APK asset), AND
+ * 2. Remote GitHub Pages `https://rahatshari.github.io/Meter-number/version.json` (zero rate-limit on carrier IPs!).
+ * Always compares against the real installed native APK version so an already-installed version
+ * is NEVER prompted again!
  */
 export async function checkForAppUpdate(
-  currentVersion: string = APP_VERSION,
-  currentVersionCode: number = APP_VERSION_CODE
+  overrideCurrentVersion?: string,
+  overrideCurrentCode?: number
 ): Promise<AppUpdateInfo> {
+  const currentVersion = overrideCurrentVersion || getRuntimeAppVersion();
+  const currentVersionCode = overrideCurrentCode || getRuntimeAppVersionCode();
+
   const fallbackResult: AppUpdateInfo = {
     currentVersion,
     currentVersionCode,
@@ -192,7 +236,7 @@ export async function checkForAppUpdate(
     apkDownloadUrl: DEFAULT_APK_DOWNLOAD_URL,
     releasePageUrl: DEFAULT_RELEASE_PAGE_URL,
     releaseNotes:
-      '• সরাসরি Gmail দিয়ে লগইন ও ক্লাউড অটো-সিঙ্ক\n• অ্যাপের ভেতর সরাসরি অটো-আপডেট সুবিধা\n• অফলাইন ও অনলাইন ব্যাকআপ উন্নয়ন',
+      '• অ্যাপের ভেতর থেকে সরাসরি ১-ট্যাপ ইন-অ্যাপ আপডেট\n• Material You আধুনিক ডিজাইন ও দ্রুত পারফরম্যান্স',
     publishedAt: new Date().toISOString(),
   };
 
@@ -200,16 +244,15 @@ export async function checkForAppUpdate(
     return fallbackResult;
   }
 
-  // 1. Try checking GitHub Releases API (?per_page=1 returns 200 [] even before first release)
+  // 1. Check GitHub Releases `/releases/latest` first (only returns releases whose APK upload is 100% complete)
   try {
-    const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=1`, {
+    const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
       headers: { Accept: 'application/vnd.github+json' },
       cache: 'no-store',
     });
 
     if (res.ok) {
-      const releases = await res.json();
-      const data = Array.isArray(releases) && releases.length > 0 ? releases[0] : null;
+      const data = await res.json();
       if (data && data.tag_name) {
         const rawTag: string = data.tag_name || '';
         const latestVersion = rawTag.replace(/^[vV]/, '') || currentVersion;
@@ -220,7 +263,7 @@ export async function checkForAppUpdate(
           data.assets
         )
           ? data.assets
-        : [];
+          : [];
         const apkAsset =
           assets.find((a) => a.name && a.name.endsWith('.apk') && !a.name.includes('latest')) ||
           assets.find((a) => a.name && a.name.endsWith('.apk'));
@@ -241,8 +284,8 @@ export async function checkForAppUpdate(
         return {
           currentVersion,
           currentVersionCode,
-          latestVersion,
-          latestVersionCode: inferredCode,
+          latestVersion: hasUpdate ? latestVersion : currentVersion,
+          latestVersionCode: hasUpdate ? inferredCode : currentVersionCode,
           hasUpdate,
           apkDownloadUrl,
           releasePageUrl,
@@ -252,12 +295,14 @@ export async function checkForAppUpdate(
       }
     }
   } catch {
-    // Fallback to version.json check below
+    // Proceed to zero-rate-limit GitHub Pages version.json check below
   }
 
-  // 2. Fallback: Check version.json
+  // 2. Fallback (zero rate-limit on mobile carrier NAT): Remote GitHub Pages version.json
   try {
-    const res = await fetch(`./version.json?t=${Date.now()}`, { cache: 'no-store' });
+    const res = await fetch(`${REMOTE_PAGES_VERSION_JSON_URL}?t=${Date.now()}`, {
+      cache: 'no-store',
+    });
     if (res.ok) {
       const meta = await res.json();
       if (meta && meta.version) {
@@ -273,10 +318,10 @@ export async function checkForAppUpdate(
         return {
           currentVersion,
           currentVersionCode,
-          latestVersion,
-          latestVersionCode,
+          latestVersion: hasUpdate ? latestVersion : currentVersion,
+          latestVersionCode: hasUpdate ? latestVersionCode : currentVersionCode,
           hasUpdate,
-          apkDownloadUrl: meta.apkUrl || meta.latestApkUrl || DEFAULT_APK_DOWNLOAD_URL,
+          apkDownloadUrl: meta.latestApkUrl || meta.apkUrl || DEFAULT_APK_DOWNLOAD_URL,
           releasePageUrl: meta.releasePageUrl || DEFAULT_RELEASE_PAGE_URL,
           releaseNotes: meta.notes || `• সংস্করণ v${latestVersion} রিলিজ হয়েছে।`,
           publishedAt: meta.publishedAt || new Date().toISOString(),
@@ -290,12 +335,6 @@ export async function checkForAppUpdate(
   return fallbackResult;
 }
 
-/**
- * Triggers direct download and installation of the APK:
- * - Inside the installed Android APK: uses the native AndroidApkUpdater JavascriptInterface
- *   to download the APK with live progress into cache and launch the Android Package Installer.
- * - In mobile/desktop web browser: initiates direct APK file download.
- */
 export function triggerApkUpdateDownload(
   apkUrl: string,
   onProgress?: (
@@ -306,7 +345,6 @@ export function triggerApkUpdateDownload(
 ): void {
   const targetUrl = apkUrl || DEFAULT_APK_DOWNLOAD_URL;
 
-  // 1. Native Android APK In-App Downloader + Package Installer
   if (isNativeAndroidApk() && window.AndroidApkUpdater?.downloadAndInstall) {
     if (onProgress) {
       window.__onApkDownloadProgress = (pct, status, err) => {
@@ -317,7 +355,6 @@ export function triggerApkUpdateDownload(
     return;
   }
 
-  // 2. Browser Download (Mobile Chrome / Desktop Browser)
   if (onProgress) {
     onProgress(35, 'downloading');
     setTimeout(() => onProgress(80, 'downloading'), 350);

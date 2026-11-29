@@ -6,12 +6,12 @@ import {
   toEnglishNum,
 } from '../utils/bengali';
 import { CustomerCard } from './CustomerCard';
+import { DateFilterModal } from './DateFilterModal';
 
 interface DuesViewProps {
   customers: Customer[];
   onSelectCustomer: (c: Customer) => void;
   onCopyText: (text: string, label: string) => void;
-  onShowToast: (msg: string) => void;
   availableDates: number[];
 }
 
@@ -19,10 +19,10 @@ export const DuesView: React.FC<DuesViewProps> = ({
   customers,
   onSelectCustomer,
   onCopyText,
-  onShowToast,
   availableDates,
 }) => {
   const [selectedDate, setSelectedDate] = useState<string>('All');
+  const [isDateModalOpen, setIsDateModalOpen] = useState<boolean>(false);
 
   const unpaidCustomers = customers.filter((c) => !isCustomerPaidThisMonth(c));
 
@@ -31,33 +31,13 @@ export const DuesView: React.FC<DuesViewProps> = ({
     return toEnglishNum(String(c.dueDate || '')).trim() === selectedDate;
   });
 
-  const handleCopyUnpaidWhatsApp = () => {
-    if (unpaidCustomers.length === 0) {
-      onShowToast('আলহামদুলিল্লাহ! কোনো বকেয়া বিল নেই।');
-      return;
-    }
-
-    const now = new Date();
-    const monthName = now.toLocaleString('bn-BD', { month: 'long', year: 'numeric' });
-
-    let summary = `⚡ বিদ্যুৎ বিল বকেয়া তালিকা (${monthName})\n`;
-    summary += `মোট বকেয়া গ্রাহক: ${toBengaliNum(unpaidCustomers.length)} জন\n`;
-    summary += `------------------------------\n`;
-
-    unpaidCustomers.forEach((c, i) => {
-      summary += `${toBengaliNum(i + 1)}. ${c.name}`;
-      if (c.mobile) summary += ` | মোবা: ${c.mobile}`;
-      if (c.sms) summary += ` | SMS: ${c.sms}`;
-      if (c.dueDate) summary += ` | শেষ তারিখ: ${toBengaliNum(c.dueDate)}`;
-      summary += `\n`;
-    });
-
-    onCopyText(summary, 'বকেয়া তালিকা');
-  };
+  const unpaidAvailableDates = availableDates.filter((d) =>
+    unpaidCustomers.some((c) => toEnglishNum(String(c.dueDate || '')).trim() === String(d))
+  );
 
   return (
     <div style={{ paddingBottom: '112px' }}>
-      {/* Material You Tonal Hero Card */}
+      {/* Clean Material You Tonal Hero Card (Summary Copy button removed per user request) */}
       <div
         className="md3-card"
         style={{
@@ -67,39 +47,53 @@ export const DuesView: React.FC<DuesViewProps> = ({
           padding: '22px 20px',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
           <div>
-            <div style={{ fontSize: '13.5px', fontWeight: 700, color: 'var(--md-sys-color-on-warning-container)' }}>
+            <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--md-sys-color-on-warning-container)' }}>
               বকেয়া বিলের খাতা
             </div>
-            <div style={{ fontSize: '30px', fontWeight: 800, color: 'var(--md-sys-color-on-warning-container)', marginTop: '2px', lineHeight: 1.2 }} className="tabular">
+            <div
+              style={{
+                fontSize: '30px',
+                fontWeight: 800,
+                color: 'var(--md-sys-color-on-warning-container)',
+                marginTop: '2px',
+                lineHeight: 1.2,
+              }}
+              className="tabular"
+            >
               {toBengaliNum(unpaidCustomers.length)} জন বকেয়া
             </div>
           </div>
 
+          {/* Modern Date Filter Trigger Pill */}
           <button
             type="button"
-            className="md3-btn-filled"
+            onClick={() => setIsDateModalOpen(true)}
             style={{
-              width: 'auto',
-              minHeight: '46px',
-              padding: '10px 18px',
-              fontSize: '14px',
-              backgroundColor: 'var(--md-sys-color-warning)',
-              color: 'var(--md-sys-color-on-warning)',
+              height: '44px',
+              padding: '0 16px',
+              borderRadius: '9999px',
+              border: 'none',
+              backgroundColor: 'var(--md-sys-color-surface-container)',
+              color: 'var(--md-sys-color-on-surface)',
+              fontSize: '13.5px',
+              fontWeight: 700,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              cursor: 'pointer',
+              boxShadow: 'var(--md-elevation-1)',
+              flexShrink: 0,
             }}
-            onClick={handleCopyUnpaidWhatsApp}
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3">
-              <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-            </svg>
-            সামারি কপি
+            <span>🗓️ {selectedDate === 'All' ? 'সব তারিখ' : `${toBengaliNum(selectedDate)} তারিখ`}</span>
+            <span style={{ fontSize: '11px', opacity: 0.8 }}>▼</span>
           </button>
         </div>
       </div>
 
-      {/* Date Filter Chips */}
+      {/* Horizontal Date Filter Chips */}
       <div className="md3-chip-bar" style={{ marginBottom: '16px' }}>
         <button
           type="button"
@@ -109,11 +103,10 @@ export const DuesView: React.FC<DuesViewProps> = ({
           সব তারিখ ({toBengaliNum(unpaidCustomers.length)})
         </button>
 
-        {availableDates.map((d) => {
+        {unpaidAvailableDates.map((d) => {
           const countForDate = unpaidCustomers.filter(
             (c) => toEnglishNum(String(c.dueDate || '')).trim() === String(d)
           ).length;
-          if (countForDate === 0) return null;
           return (
             <button
               key={d}
@@ -157,6 +150,16 @@ export const DuesView: React.FC<DuesViewProps> = ({
           />
         ))
       )}
+
+      {/* Modern Date Filter Sheet */}
+      <DateFilterModal
+        isOpen={isDateModalOpen}
+        onClose={() => setIsDateModalOpen(false)}
+        selectedDate={selectedDate}
+        onSelectDate={setSelectedDate}
+        availableDates={unpaidAvailableDates}
+        customers={unpaidCustomers}
+      />
     </div>
   );
 };

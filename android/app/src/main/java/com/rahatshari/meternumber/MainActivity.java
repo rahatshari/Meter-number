@@ -1,10 +1,15 @@
 package com.rahatshari.meternumber;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Message;
+import android.provider.Settings;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
@@ -28,9 +33,15 @@ import java.net.URL;
 
 public class MainActivity extends BridgeActivity {
     private static final int RC_GOOGLE_SIGN_IN = 9001;
+    private static final int RC_INSTALL_UNKNOWN_APPS = 9002;
     private static final String WEB_CLIENT_ID = "642666694691-7jdcvl05jek4drlr0is8ft79immhsrrq.apps.googleusercontent.com";
+    private static final String FALLBACK_LATEST_APK_URL = "https://github.com/rahatshari/Meter-number/releases/latest/download/Biddut-Bill-latest.apk";
+    private static final String PREFS_NAME = "biddut_apk_updater_prefs";
+    private static final String KEY_LAST_VERSION_CODE = "last_version_code";
+
     private WebView appWebView;
     private GoogleSignInClient googleSignInClient;
+    private File pendingInstallApkFile;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -53,6 +64,15 @@ public class MainActivity extends BridgeActivity {
                 settings.setSupportMultipleWindows(true);
                 settings.setJavaScriptCanOpenWindowsAutomatically(true);
 
+                // Clear stale WebView cache automatically whenever a newer APK version is installed
+                int currentCode = readNativeVersionCode();
+                SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                int prevCode = prefs.getInt(KEY_LAST_VERSION_CODE, -1);
+                if (currentCode > 0 && currentCode != prevCode) {
+                    webView.clearCache(true);
+                    prefs.edit().putInt(KEY_LAST_VERSION_CODE, currentCode).apply();
+                }
+
                 // Strip "; wv" and "Version/4.0 " so Google OAuth never blocks Android WebView
                 String originalUa = settings.getUserAgentString();
                 if (originalUa != null) {
@@ -69,7 +89,7 @@ public class MainActivity extends BridgeActivity {
                 webView.addJavascriptInterface(nativeBridge, "AndroidApkUpdater");
                 webView.addJavascriptInterface(nativeBridge, "AndroidNativeAuth");
 
-                // Also intercept any direct .apk download links inside WebView
+                // Intercept direct .apk download links inside WebView
                 webView.setDownloadListener(new DownloadListener() {
                     @Override
                     public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimetype, long contentLength) {
@@ -96,7 +116,55 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        if (pendingInstallApkFile != null && pendingInstallApkFile.exists()) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls()) {
+                File toInstall = pendingInstallApkFile;
+                pendingInstallApkFile = null;
+                launchPackageInstallerIntent(toInstall);
+            }
+        }
+    }
+
+    private String readNativeVersionName() {
+        try {
+            PackageInfo pInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+            if (pInfo != null && pInfo.versionName != null) {
+                return pInfo.versionName;
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    private int readNativeVersionCode() {
+        try {
+            PackageInfo pInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+            if (pInfo != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    return (int) pInfo.getLongVersionCode();
+                }
+                return pInfo.versionCode;
+            }
+        } catch (Exception ignored) {}
+        return 0;
+    }
+
+    @Override
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == RC_INSTALL_UNKNOWN_APPS) {
+            if (pendingInstallApkFile != null && pendingInstallApkFile.exists()) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls()) {
+                    File toInstall = pendingInstallApkFile;
+                    pendingInstallApkFile = null;
+                    launchPackageInstallerIntent(toInstall);
+                } else {
+                    notifyJsProgress(0, "error", "অ্যাপ আপডেট করতে 'Install unknown apps' অনুমতি চালু করুন");
+                }
+            }
+            return;
+        }
+
         if (requestCode == RC_GOOGLE_SIGN_IN) {
             if (data == null && resultCode != Activity.RESULT_OK) {
                 notifyJsGoogleAccountCancelled();
@@ -140,7 +208,6 @@ public class MainActivity extends BridgeActivity {
                         .build();
                     googleSignInClient = GoogleSignIn.getClient(MainActivity.this, gso);
                 }
-                // Sign out cached selection first so account chooser always lets user pick any Google account
                 googleSignInClient.signOut().addOnCompleteListener(this, task -> {
                     try {
                         Intent signInIntent = googleSignInClient.getSignInIntent();
@@ -221,78 +288,48 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
-    private void startNativeApkDownloadAndInstall(final String apkUrl) {
-        new Thread(() -> {
-            HttpURLConnection conn = null;
-            InputStream input = null;
-            FileOutputStream output = null;
+    private HttpURLConnection openFollowingRedirects(String startUrl) throws Exception {
+        String currentUrl = startUrl;
+        int redirects = 0;
+        while (redirects < 10) {
+            URL url = new URL(currentUrl);
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(20000);
+            conn.setReadTimeout(30000);
+            conn.setRequestProperty("User-Agent", "BiddutBill-Android-Updater");
+            conn.connect();
+
+            int code = conn.getResponseCode();
+            if (code == HttpURLConnection.HTTP_MOVED_PERM ||
+                code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                code == HttpURLConnection.HTTP_SEE_OTHER ||
+                code == 307 || code == 308) {
+                String location = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (location == null) return conn;
+                currentUrl = new URL(url, location).toString();
+                redirects++;
+            } else {
+                return conn;
+            }
+        }
+        return null;
+    }
+
+    private void launchPackageInstallerIntent(final File apkFile) {
+        runOnUiThread(() -> {
             try {
-                notifyJsProgress(5, "downloading", "");
-
-                String currentUrl = apkUrl;
-                int redirects = 0;
-                while (redirects < 10) {
-                    URL url = new URL(currentUrl);
-                    conn = (HttpURLConnection) url.openConnection();
-                    conn.setInstanceFollowRedirects(false);
-                    conn.setConnectTimeout(20000);
-                    conn.setReadTimeout(30000);
-                    conn.setRequestProperty("User-Agent", "BiddutBill-Android-Updater");
-                    conn.connect();
-
-                    int code = conn.getResponseCode();
-                    if (code == HttpURLConnection.HTTP_MOVED_PERM ||
-                        code == HttpURLConnection.HTTP_MOVED_TEMP ||
-                        code == HttpURLConnection.HTTP_SEE_OTHER ||
-                        code == 307 || code == 308) {
-                        String location = conn.getHeaderField("Location");
-                        conn.disconnect();
-                        if (location == null) break;
-                        currentUrl = location;
-                        redirects++;
-                    } else {
-                        break;
-                    }
-                }
-
-                if (conn == null || conn.getResponseCode() != HttpURLConnection.HTTP_OK) {
-                    notifyJsProgress(0, "error", "APK ডাউনলোড সার্ভার সাড়া দেয়নি");
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
+                    pendingInstallApkFile = apkFile;
+                    notifyJsProgress(100, "installing", "অনুগ্রহ করে 'Allow from this source' সুইচটি চালু করুন");
+                    Intent permIntent = new Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())
+                    );
+                    startActivityForResult(permIntent, RC_INSTALL_UNKNOWN_APPS);
                     return;
                 }
-
-                int fileLength = conn.getContentLength();
-                File apkFile = new File(getCacheDir(), "Biddut-Bill-update.apk");
-                if (apkFile.exists()) {
-                    apkFile.delete();
-                }
-
-                input = conn.getInputStream();
-                output = new FileOutputStream(apkFile);
-
-                byte[] buffer = new byte[8192];
-                long total = 0;
-                int count;
-                int lastReported = 5;
-
-                while ((count = input.read(buffer)) != -1) {
-                    total += count;
-                    output.write(buffer, 0, count);
-                    if (fileLength > 0) {
-                        int pct = (int) ((total * 95) / fileLength) + 5;
-                        if (pct > 99) pct = 99;
-                        if (pct >= lastReported + 4) {
-                            lastReported = pct;
-                            notifyJsProgress(pct, "downloading", "");
-                        }
-                    }
-                }
-                output.flush();
-                output.close();
-                output = null;
-                input.close();
-                input = null;
-
-                notifyJsProgress(100, "installing", "");
 
                 Uri apkUri = FileProvider.getUriForFile(
                     MainActivity.this,
@@ -302,11 +339,75 @@ public class MainActivity extends BridgeActivity {
 
                 Intent installIntent = new Intent(Intent.ACTION_VIEW);
                 installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                installIntent.putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true);
                 installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(installIntent);
 
                 notifyJsProgress(100, "done", "");
+            } catch (Exception e) {
+                notifyJsProgress(0, "error", e.getMessage());
+            }
+        });
+    }
+
+    private void startNativeApkDownloadAndInstall(final String apkUrl) {
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            InputStream input = null;
+            FileOutputStream output = null;
+            try {
+                notifyJsProgress(5, "downloading", "");
+
+                conn = openFollowingRedirects(apkUrl);
+                if (conn == null || conn.getResponseCode() != HttpURLConnection.HTTP_OK) {
+                    if (conn != null) conn.disconnect();
+                    if (!FALLBACK_LATEST_APK_URL.equals(apkUrl)) {
+                        conn = openFollowingRedirects(FALLBACK_LATEST_APK_URL);
+                    }
+                }
+
+                if (conn == null || conn.getResponseCode() != HttpURLConnection.HTTP_OK) {
+                    notifyJsProgress(0, "error", "নতুন APK ফাইল এখনো প্রস্তুত হচ্ছে, ১ মিনিট পর আবার চেষ্টা করুন");
+                    return;
+                }
+
+                long fileLength = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+                    ? conn.getContentLengthLong()
+                    : conn.getContentLength();
+                long effectiveLength = fileLength > 0 ? fileLength : 5_000_000L;
+
+                File apkFile = new File(getCacheDir(), "Biddut-Bill-update.apk");
+                if (apkFile.exists()) {
+                    apkFile.delete();
+                }
+
+                input = conn.getInputStream();
+                output = new FileOutputStream(apkFile);
+
+                byte[] buffer = new byte[16384];
+                long total = 0;
+                int count;
+                int lastReported = 5;
+
+                while ((count = input.read(buffer)) != -1) {
+                    total += count;
+                    output.write(buffer, 0, count);
+                    int pct = (int) ((total * 94L) / effectiveLength) + 5;
+                    if (pct > 99) pct = 99;
+                    if (pct >= lastReported + 3) {
+                        lastReported = pct;
+                        notifyJsProgress(pct, "downloading", "");
+                    }
+                }
+                output.flush();
+                output.close();
+                output = null;
+                input.close();
+                input = null;
+
+                notifyJsProgress(100, "installing", "");
+                launchPackageInstallerIntent(apkFile);
             } catch (Exception e) {
                 notifyJsProgress(0, "error", e.getMessage());
             } finally {
@@ -337,7 +438,6 @@ public class MainActivity extends BridgeActivity {
                     backupFile
                 );
 
-                // First try opening the official Google Drive app's "Save to Drive" screen directly
                 Intent driveIntent = new Intent(Intent.ACTION_SEND);
                 driveIntent.setType("application/json");
                 driveIntent.putExtra(Intent.EXTRA_STREAM, fileUri);
@@ -348,7 +448,6 @@ public class MainActivity extends BridgeActivity {
                 try {
                     startActivity(driveIntent);
                 } catch (Exception notInstalled) {
-                    // Fallback to system share sheet so user can pick Drive or any cloud storage app
                     Intent chooserIntent = new Intent(Intent.ACTION_SEND);
                     chooserIntent.setType("application/json");
                     chooserIntent.putExtra(Intent.EXTRA_STREAM, fileUri);
@@ -367,6 +466,16 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public boolean isNativeApk() {
             return true;
+        }
+
+        @JavascriptInterface
+        public String getInstalledVersionName() {
+            return readNativeVersionName();
+        }
+
+        @JavascriptInterface
+        public int getInstalledVersionCode() {
+            return readNativeVersionCode();
         }
 
         @JavascriptInterface

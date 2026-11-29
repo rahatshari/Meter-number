@@ -420,5 +420,33 @@ test('sanitizeFirestoreDocId, normalizeDocToCustomer, and tombstones prevent del
   assert.equal(payload.userId, 'uid_google_1');
 });
 
+test('getRuntimeAppVersionCode reads Android PackageManager version so installed APK never re-prompts same version', async () => {
+  const { getRuntimeAppVersion, getRuntimeAppVersionCode, isNewerVersion } = await import(
+    './appUpdater'
+  );
+  const { getPersistedActiveScopeKey, setPersistedActiveScopeKey } = await import('./authHelpers');
+
+  const g = globalThis as any;
+  g.window = g.window || {};
+  g.window.AndroidApkUpdater = {
+    isNativeApk: () => true,
+    getInstalledVersionName: () => '2.0.37',
+    getInstalledVersionCode: () => 137,
+  };
+
+  assert.equal(getRuntimeAppVersion(), '2.0.37');
+  assert.equal(getRuntimeAppVersionCode(), 137);
+  // Same version installed -> must NOT report an update!
+  assert.equal(isNewerVersion(getRuntimeAppVersion(), '2.0.37', getRuntimeAppVersionCode(), 137), false);
+  // Strictly newer version -> reports update!
+  assert.equal(isNewerVersion(getRuntimeAppVersion(), '2.0.38', getRuntimeAppVersionCode(), 138), true);
+
+  setPersistedActiveScopeKey('rahat_gmail_com');
+  assert.equal(getPersistedActiveScopeKey(), 'rahat_gmail_com');
+
+  delete g.window.AndroidApkUpdater;
+});
+
+
 
 

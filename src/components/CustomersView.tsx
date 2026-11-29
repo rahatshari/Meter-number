@@ -1,7 +1,8 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import { Customer, StatusFilter } from '../types';
 import { toBengaliNum } from '../utils/bengali';
 import { CustomerCard } from './CustomerCard';
+import { DateFilterModal } from './DateFilterModal';
 
 interface CustomersViewProps {
   customers: Customer[];
@@ -19,6 +20,7 @@ interface CustomersViewProps {
 }
 
 export const CustomersView: React.FC<CustomersViewProps> = ({
+  customers,
   filteredCustomers,
   searchQuery,
   onSearchChange,
@@ -32,6 +34,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   onAddCustomer,
 }) => {
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const [isDateModalOpen, setIsDateModalOpen] = useState(false);
 
   return (
     <div style={{ paddingBottom: '112px' }}>
@@ -137,39 +140,24 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           পরিশোধিত
         </button>
 
-        <div style={{ position: 'relative' }}>
-          <select
-            value={dateFilter}
-            onChange={(e) => onDateFilterChange(e.target.value)}
-            className={`md3-chip ${dateFilter !== 'All' ? 'active' : ''}`}
-            style={{
-              appearance: 'none',
-              WebkitAppearance: 'none',
-              paddingRight: '34px',
-              cursor: 'pointer',
-            }}
-          >
-            <option value="All">সব তারিখ</option>
-            {availableDates.map((d) => (
-              <option key={d} value={String(d)}>
-                {toBengaliNum(d)} তারিখ
-              </option>
-            ))}
-          </select>
-          <span
-            style={{
-              position: 'absolute',
-              right: '14px',
-              top: '50%',
-              transform: 'translateY(-50%)',
-              fontSize: '11px',
-              pointerEvents: 'none',
-              color: 'currentColor',
-            }}
-          >
-            ▼
+        {/* Modern Material You Date Picker Trigger Chip */}
+        <button
+          type="button"
+          className={`md3-chip ${dateFilter !== 'All' ? 'active' : ''}`}
+          onClick={() => setIsDateModalOpen(true)}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3">
+            <rect x="3" y="4" width="18" height="18" rx="3" ry="3" />
+            <line x1="16" y1="2" x2="16" y2="6" />
+            <line x1="8" y1="2" x2="8" y2="6" />
+            <line x1="3" y1="10" x2="21" y2="10" />
+          </svg>
+          <span>
+            {dateFilter === 'All' ? 'সব তারিখ' : `${toBengaliNum(dateFilter)} তারিখ`}
           </span>
-        </div>
+          <span style={{ fontSize: '11px', opacity: 0.85 }}>▼</span>
+        </button>
       </div>
 
       {/* Stats Counter Pill */}
@@ -188,7 +176,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           }}
         >
           <span>মোট: {toBengaliNum(filteredCustomers.length)} জন</span>
-          {dateFilter !== 'All' && <span>(ফিল্টারকৃত)</span>}
+          {dateFilter !== 'All' && <span>· {toBengaliNum(dateFilter)} তারিখ</span>}
         </span>
       </div>
 
@@ -231,6 +219,16 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
           />
         ))
       )}
+
+      {/* Modern Material You Date Picker Popup */}
+      <DateFilterModal
+        isOpen={isDateModalOpen}
+        onClose={() => setIsDateModalOpen(false)}
+        selectedDate={dateFilter}
+        onSelectDate={onDateFilterChange}
+        availableDates={availableDates}
+        customers={customers}
+      />
     </div>
   );
 };

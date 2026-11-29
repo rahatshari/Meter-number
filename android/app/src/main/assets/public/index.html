@@ -24,8 +24,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <script type="module" crossorigin src="./assets/index-CCdQeiRj.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-CqX4BL0A.css">
+  <script type="module" crossorigin src="./assets/index-C6AtvsYX.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-DXbPx36Q.css">
 </head>
 <body>
     <!-- App Startup Splash Screen with official logo -->
@@ -95,9 +95,18 @@
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('./service-worker.js', { scope: './' })
-            .then(reg => console.log('SW Registered:', reg.scope))
-            .catch(err => console.warn('SW Registration Error:', err));
+          const isNativeApk = Boolean(window.AndroidApkUpdater) || window.location.hostname === 'localhost';
+          if (isNativeApk) {
+            navigator.serviceWorker.getRegistrations().then(regs => {
+              regs.forEach(r => r.unregister());
+            }).catch(() => {});
+            if (window.caches) {
+              caches.keys().then(keys => keys.forEach(k => caches.delete(k))).catch(() => {});
+            }
+          } else {
+            navigator.serviceWorker.register('./service-worker.js', { scope: './' })
+              .catch(() => {});
+          }
         });
       }
     </script>

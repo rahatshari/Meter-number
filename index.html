@@ -102,9 +102,18 @@
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('./service-worker.js', { scope: './' })
-            .then(reg => console.log('SW Registered:', reg.scope))
-            .catch(err => console.warn('SW Registration Error:', err));
+          const isNativeApk = Boolean(window.AndroidApkUpdater) || window.location.hostname === 'localhost';
+          if (isNativeApk) {
+            navigator.serviceWorker.getRegistrations().then(regs => {
+              regs.forEach(r => r.unregister());
+            }).catch(() => {});
+            if (window.caches) {
+              caches.keys().then(keys => keys.forEach(k => caches.delete(k))).catch(() => {});
+            }
+          } else {
+            navigator.serviceWorker.register('./service-worker.js', { scope: './' })
+              .catch(() => {});
+          }
         });
       }
     </script>

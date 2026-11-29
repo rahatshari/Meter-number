@@ -9,14 +9,10 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   </React.StrictMode>
 );
 
-// Smoothly dismiss startup splash screen
-setTimeout(() => {
+// Dismiss startup splash immediately on first painted frame so customers appear with zero delay
+requestAnimationFrame(() => {
   const splash = document.getElementById('app-splash-screen');
   if (splash) {
-    splash.style.opacity = '0';
-    splash.style.pointerEvents = 'none';
-    setTimeout(() => {
-      splash.remove();
-    }, 350);
+    splash.remove();
   }
-}, 50);
+});

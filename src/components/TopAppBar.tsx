@@ -22,14 +22,6 @@ export const TopAppBar: React.FC<TopAppBarProps> = ({
   onOpenAccount,
   onSearchClick,
 }) => {
-  const syncLabel = !isOnline
-    ? 'অফলাইন'
-    : isSyncing
-    ? 'সিঙ্ক...'
-    : pendingSyncCount > 0
-    ? `সিঙ্ক (${toBengaliNum(pendingSyncCount)})`
-    : 'অনলাইন';
-
   const syncBg = !isOnline
     ? 'var(--md-sys-color-warning-container)'
     : currentUser
@@ -40,18 +32,36 @@ export const TopAppBar: React.FC<TopAppBarProps> = ({
     ? 'var(--md-sys-color-warning)'
     : currentUser
     ? 'var(--md-sys-color-success)'
-    : 'var(--md-sys-color-on-surface-variant)';
+    : 'var(--md-sys-color-on-surface)';
 
   return (
-    <header className="md3-top-app-bar">
-      <div className="flex items-center gap-3 min-w-0">
+    <header
+      className="md3-top-app-bar"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: '12px',
+      }}
+    >
+      {/* Left Brand Group — properly constrained so text NEVER overlaps right buttons */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '10px',
+          minWidth: 0,
+          flex: '1 1 auto',
+          overflow: 'hidden',
+        }}
+      >
         <img
           src="./icon.png"
           alt="বিদ্যুৎ বিল লোগো"
           style={{
-            width: '44px',
-            height: '44px',
-            borderRadius: '14px',
+            width: '40px',
+            height: '40px',
+            borderRadius: '13px',
             objectFit: 'cover',
             flexShrink: 0,
             boxShadow: 'var(--md-elevation-1)',
@@ -60,19 +70,29 @@ export const TopAppBar: React.FC<TopAppBarProps> = ({
         <h1
           style={{
             margin: 0,
-            fontSize: '21px',
+            fontSize: '19.5px',
             fontWeight: 800,
             color: 'var(--md-sys-color-on-surface)',
-            letterSpacing: '-0.3px',
-            lineHeight: 1.2,
+            letterSpacing: '-0.2px',
+            lineHeight: 1.25,
             whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
           }}
         >
           বিদ্যুৎ বিল
         </h1>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
+      {/* Right Action Icons Group — compact 42px circular Material You buttons */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '8px',
+          flexShrink: 0,
+        }}
+      >
         {/* Search Button */}
         <button
           type="button"
@@ -80,10 +100,11 @@ export const TopAppBar: React.FC<TopAppBarProps> = ({
           onClick={onSearchClick}
           title="গ্রাহক খুঁজুন"
           aria-label="খুঁজুন"
+          style={{ width: '42px', height: '42px' }}
         >
           <svg
-            width="22"
-            height="22"
+            width="21"
+            height="21"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
@@ -96,41 +117,35 @@ export const TopAppBar: React.FC<TopAppBarProps> = ({
           </svg>
         </button>
 
-        {/* Compact Material You Online / Offline Sync Pill Button (replaces Theme Toggle) */}
+        {/* Online / Offline Sync Circular Icon Button (exact replacement for former Dark/Light button) */}
         <button
           type="button"
+          className="md3-icon-btn"
           onClick={onSyncClick}
           title={
             !isOnline
-              ? 'অফলাইন মোড সচল — ট্যাপ করে বিস্তারিত দেখুন'
-              : 'অনলাইন সিঙ্ক বাটন — ট্যাপ করে সিঙ্ক করুন'
+              ? 'অফলাইন মোড সচল'
+              : currentUser
+              ? 'অনলাইন ক্লাউড সিঙ্ক সক্রিয় — ট্যাপ করে সিঙ্ক করুন'
+              : 'ক্লাউড সিঙ্ক চালু করতে ট্যাপ করুন'
           }
           aria-label="অনলাইন ও অফলাইন সিঙ্ক"
           style={{
-            height: '44px',
-            padding: '0 14px',
-            borderRadius: '9999px',
-            border: 'none',
+            width: '42px',
+            height: '42px',
+            position: 'relative',
             backgroundColor: syncBg,
             color: syncColor,
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '6px',
-            fontSize: '13px',
-            fontWeight: 700,
-            cursor: 'pointer',
-            flexShrink: 0,
-            transition: 'transform 0.14s ease, background-color 0.2s ease',
           }}
         >
           {!isOnline ? (
             <svg
-              width="18"
-              height="18"
+              width="20"
+              height="20"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              strokeWidth="2.3"
+              strokeWidth="2.2"
               strokeLinecap="round"
               strokeLinejoin="round"
             >
@@ -144,12 +159,12 @@ export const TopAppBar: React.FC<TopAppBarProps> = ({
             </svg>
           ) : (
             <svg
-              width="18"
-              height="18"
+              width="20"
+              height="20"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              strokeWidth="2.4"
+              strokeWidth="2.3"
               strokeLinecap="round"
               strokeLinejoin="round"
               className={isSyncing ? 'md3-spin' : ''}
@@ -159,25 +174,64 @@ export const TopAppBar: React.FC<TopAppBarProps> = ({
               <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
             </svg>
           )}
-          <span>{syncLabel}</span>
+
+          {/* Status Dot or Pending Count Badge */}
+          {pendingSyncCount > 0 ? (
+            <span
+              style={{
+                position: 'absolute',
+                top: '-2px',
+                right: '-2px',
+                minWidth: '17px',
+                height: '17px',
+                padding: '0 4px',
+                borderRadius: '999px',
+                backgroundColor: 'var(--md-sys-color-warning)',
+                color: '#FFFFFF',
+                fontSize: '10px',
+                fontWeight: 800,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                border: '2px solid var(--md-sys-color-surface)',
+              }}
+            >
+              {toBengaliNum(pendingSyncCount)}
+            </span>
+          ) : (
+            <span
+              style={{
+                position: 'absolute',
+                bottom: '2px',
+                right: '2px',
+                width: '9px',
+                height: '9px',
+                borderRadius: '50%',
+                backgroundColor: !isOnline
+                  ? 'var(--md-sys-color-warning)'
+                  : currentUser
+                  ? 'var(--md-sys-color-success)'
+                  : 'var(--md-sys-color-outline)',
+                border: '1.5px solid var(--md-sys-color-surface)',
+              }}
+            />
+          )}
         </button>
 
         {/* Account Avatar Button */}
         <button
           type="button"
-          className="md3-icon-btn p-0"
+          className="md3-icon-btn"
           onClick={onOpenAccount}
           title="Google অ্যাকাউন্ট"
           aria-label="অ্যাকাউন্ট"
           style={{
-            width: '46px',
-            height: '46px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
+            width: '42px',
+            height: '42px',
+            padding: 0,
           }}
         >
-          <UserAvatar user={currentUser} size={40} showStatusDot={true} />
+          <UserAvatar user={currentUser} size={38} showStatusDot={true} />
         </button>
       </div>
     </header>

@@ -37,16 +37,15 @@ import {
   isCustomerTombstoned,
 } from './utils/offlineSync';
 import {
-  APP_VERSION,
-  APP_VERSION_CODE,
+  getRuntimeAppVersion,
+  getRuntimeAppVersionCode,
   DEFAULT_APK_DOWNLOAD_URL,
   DEFAULT_RELEASE_PAGE_URL,
   AppUpdateInfo,
   checkForAppUpdate,
   isAutoUpdateEnabled,
   setAutoUpdateEnabled,
-  isNativeAndroidApk,
-  triggerApkUpdateDownload,
+  wasVersionDownloadedInSession,
 } from './utils/appUpdater';
 import {
   recordSavedGmailAccount,
@@ -54,6 +53,8 @@ import {
   signInWithNativeAndroidGoogle,
   getCleanUserEmail,
   getUserScopeKey,
+  getPersistedActiveScopeKey,
+  setPersistedActiveScopeKey,
   recordUserLinkedUid,
   mergeCustomerLists,
 } from './utils/authHelpers';
@@ -79,6 +80,46 @@ import { AccountModal } from './components/AccountModal';
 import { UpdateModal } from './components/UpdateModal';
 import { Toast } from './components/Toast';
 
+function readLocalCustomersForScopeSync(scopeKey: string): Customer[] {
+  const tombstones = loadDeletedTombstones(scopeKey);
+  const saved = localStorage.getItem(`billCustomers_${scopeKey}`);
+  if (saved) {
+    try {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) {
+        return parsed
+          .map((c) => ({
+            ...c,
+            id: String(c.id),
+            mobile: c.mobile || '',
+            mother: c.mother || '',
+            dueDate: c.dueDate || '',
+            lastPaidMonth: c.lastPaidMonth || '',
+          }))
+          .filter((c) => !isCustomerTombstoned(c, tombstones));
+      }
+    } catch (e) {
+      console.error('LocalStorage read error', e);
+    }
+  }
+  if (scopeKey === 'guest') {
+    const legacySaved = localStorage.getItem('billCustomers');
+    if (legacySaved) {
+      try {
+        const parsed = JSON.parse(legacySaved);
+        if (Array.isArray(parsed)) {
+          return parsed
+            .map((c) => ({ ...c, id: String(c.id) }))
+            .filter((c) => !isCustomerTombstoned(c, tombstones));
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return [];
+}
+
 export const App: React.FC = () => {
   // Navigation & Theme
   const [currentTab, setCurrentTab] = useState<NavTab>('home');
@@ -94,20 +135,6 @@ export const App: React.FC = () => {
   // Live clock tick (every 60s & on tab focus) so 20-day due transitions update automatically
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
 
-  useEffect(() => {
-    const interval = setInterval(() => setNowTick(Date.now()), 60_000);
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        setNowTick(Date.now());
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      clearInterval(interval);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, []);
-
   // Apply dark class to document root
   useEffect(() => {
     if (themeMode === 'dark') {
@@ -122,60 +149,43 @@ export const App: React.FC = () => {
     setThemeMode((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
-  // Online / Offline Connectivity & Pending Sync Queue State
+  // Online / Offline Connectivity & Pending Sync Queue State (0ms synchronous active scope!)
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [pendingQueue, setPendingQueue] = useState<PendingSyncItem[]>(() =>
-    loadPendingSyncQueue()
+    loadPendingSyncQueue(getPersistedActiveScopeKey())
   );
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const isFlushingRef = useRef<boolean>(false);
 
-  // App Version & In-App APK Auto-Update State
+  // App Version & In-App APK Auto-Update State (reads real Android PackageManager version!)
   const [autoUpdateEnabled, setAutoUpdateEnabledState] = useState<boolean>(() =>
     isAutoUpdateEnabled()
   );
-  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo>({
-    currentVersion: APP_VERSION,
-    currentVersionCode: APP_VERSION_CODE,
-    latestVersion: APP_VERSION,
-    latestVersionCode: APP_VERSION_CODE,
-    hasUpdate: false,
-    apkDownloadUrl: DEFAULT_APK_DOWNLOAD_URL,
-    releasePageUrl: DEFAULT_RELEASE_PAGE_URL,
-    releaseNotes:
-      '• Material You আধুনিক বড় ও স্পষ্ট নতুন ডিজাইন\n• গ্রাহক ডিলিট বাগ স্থায়ীভাবে সমাধান\n• নতুন আধুনিক APK লোগো ও দ্রুত সিঙ্ক বাটন',
-    publishedAt: new Date().toISOString(),
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo>(() => {
+    const ver = getRuntimeAppVersion();
+    const code = getRuntimeAppVersionCode();
+    return {
+      currentVersion: ver,
+      currentVersionCode: code,
+      latestVersion: ver,
+      latestVersionCode: code,
+      hasUpdate: false,
+      apkDownloadUrl: DEFAULT_APK_DOWNLOAD_URL,
+      releasePageUrl: DEFAULT_RELEASE_PAGE_URL,
+      releaseNotes:
+        '• অ্যাপের ভেতরেই সরাসরি ইন-অ্যাপ অটো আপডেট সুবিধা\n• শূন্য মিলিসেকেন্ডে তাৎক্ষণিক গ্রাহক তালিকা লোড\n• আধুনিক তারিখ ফিল্টার পপআপ ও ক্লিন হেডার',
+      publishedAt: new Date().toISOString(),
+    };
   });
   const [isCheckingUpdate, setIsCheckingUpdate] = useState<boolean>(false);
   const [isUpdateModalOpen, setIsUpdateModalOpen] = useState<boolean>(false);
 
-  // Customers and user state
-  const [customers, setCustomers] = useState<Customer[]>(() => {
-    const tombstones = loadDeletedTombstones('guest');
-    const saved = localStorage.getItem('billCustomers_guest') || localStorage.getItem('billCustomers');
-    if (saved) {
-      try {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          return parsed
-            .map((c) => ({
-              ...c,
-              id: String(c.id),
-              mobile: c.mobile || '',
-              mother: c.mother || '',
-              dueDate: c.dueDate || '',
-              lastPaidMonth: c.lastPaidMonth || '',
-            }))
-            .filter((c) => !isCustomerTombstoned(c, tombstones));
-        }
-      } catch (e) {
-        console.error('LocalStorage read error', e);
-      }
-    }
-    return [];
-  });
+  // 0ms Instant Customer Hydration from Persisted Active Scope (zero startup flicker!)
+  const [customers, setCustomers] = useState<Customer[]>(() =>
+    readLocalCustomersForScopeSync(getPersistedActiveScopeKey())
+  );
   const [currentUser, setCurrentUser] = useState<User | null>(null);
 
   // Search & Filters (for CustomersView)
@@ -213,66 +223,40 @@ export const App: React.FC = () => {
     }, 3000);
   }, []);
 
+  const resolveActiveScopeKey = useCallback(
+    (targetUser?: User | null): string => {
+      if (targetUser !== undefined) {
+        return getUserScopeKey(targetUser);
+      }
+      const u = auth.currentUser || currentUser;
+      if (u) return getUserScopeKey(u);
+      return getPersistedActiveScopeKey();
+    },
+    [currentUser]
+  );
+
   // User-scoped Local storage helpers
   const saveToLocalStorage = useCallback(
     (list: Customer[], targetUser?: User | null) => {
-      const u = targetUser !== undefined ? targetUser : auth.currentUser || currentUser;
-      const scopeKey = getUserScopeKey(u);
+      const scopeKey = resolveActiveScopeKey(targetUser);
       try {
         localStorage.setItem(`billCustomers_${scopeKey}`, JSON.stringify(list));
       } catch (e) {
         console.error('LocalStorage write error', e);
       }
     },
-    [currentUser]
+    [resolveActiveScopeKey]
   );
 
   const loadLocalData = useCallback(
     (targetUser?: User | null): Customer[] => {
-      const u = targetUser !== undefined ? targetUser : auth.currentUser || currentUser;
-      const scopeKey = getUserScopeKey(u);
-      const tombstones = loadDeletedTombstones(scopeKey);
-      const saved = localStorage.getItem(`billCustomers_${scopeKey}`);
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed)) {
-            return parsed
-              .map((c) => ({
-                ...c,
-                id: String(c.id),
-                mobile: c.mobile || '',
-                mother: c.mother || '',
-                dueDate: c.dueDate || '',
-                lastPaidMonth: c.lastPaidMonth || '',
-              }))
-              .filter((c) => !isCustomerTombstoned(c, tombstones));
-          }
-        } catch (e) {
-          console.error('LocalStorage read error', e);
-        }
-      }
-      if (scopeKey === 'guest') {
-        const legacySaved = localStorage.getItem('billCustomers');
-        if (legacySaved) {
-          try {
-            const parsed = JSON.parse(legacySaved);
-            if (Array.isArray(parsed)) {
-              return parsed
-                .map((c) => ({ ...c, id: String(c.id) }))
-                .filter((c) => !isCustomerTombstoned(c, tombstones));
-            }
-          } catch {
-            // ignore
-          }
-        }
-      }
-      return [];
+      const scopeKey = resolveActiveScopeKey(targetUser);
+      return readLocalCustomersForScopeSync(scopeKey);
     },
-    [currentUser]
+    [resolveActiveScopeKey]
   );
 
-  // Firestore operations (strictly scoped to the Google user's UID collection with exact safe doc IDs)
+  // Firestore operations
   const saveCustomerToFirestore = async (c: Customer, user: User) => {
     const custId = sanitizeFirestoreDocId(c.id);
     const targetUid = user.uid;
@@ -281,7 +265,6 @@ export const App: React.FC = () => {
       const basePayload = buildUserCustomerPayload(c, targetUid);
       await setDoc(doc(db, 'users', targetUid, 'customers', custId), basePayload);
 
-      // Best-effort mirror to legacy (default) DB on electric-20c05
       setDoc(doc(legacyDefaultDb, 'users', targetUid, 'customers', custId), basePayload).catch(
         () => {}
       );
@@ -294,14 +277,16 @@ export const App: React.FC = () => {
   };
 
   // Synchronous queue persistence + React state update
-  const queueMutation = useCallback((item: PendingSyncItem) => {
-    const activeUser = auth.currentUser;
-    const scopeKey = getUserScopeKey(activeUser);
-    const existing = loadPendingSyncQueue(scopeKey);
-    const next = enqueueSyncMutation(existing, item);
-    savePendingSyncQueue(next, scopeKey);
-    setPendingQueue(next);
-  }, []);
+  const queueMutation = useCallback(
+    (item: PendingSyncItem) => {
+      const scopeKey = resolveActiveScopeKey();
+      const existing = loadPendingSyncQueue(scopeKey);
+      const next = enqueueSyncMutation(existing, item);
+      savePendingSyncQueue(next, scopeKey);
+      setPendingQueue(next);
+    },
+    [resolveActiveScopeKey]
+  );
 
   // Automatic Offline Queue Flush when online and signed in
   const flushOfflineQueue = useCallback(async (user: User | null, online: boolean) => {
@@ -412,7 +397,15 @@ export const App: React.FC = () => {
     } finally {
       setIsSyncing(false);
     }
-  }, [isOnline, pendingQueue.length, currentUser, flushOfflineQueue, loadLocalData, saveToLocalStorage, showToast]);
+  }, [
+    isOnline,
+    pendingQueue.length,
+    currentUser,
+    flushOfflineQueue,
+    loadLocalData,
+    saveToLocalStorage,
+    showToast,
+  ]);
 
   const handleToggleAutoUpdate = useCallback(
     (enabled: boolean) => {
@@ -427,7 +420,7 @@ export const App: React.FC = () => {
     [showToast]
   );
 
-  // Automatic In-App APK Update Check
+  // Automatic In-App APK Update Check (reads native PackageManager version so installed version never re-prompts!)
   const handleCheckForUpdate = useCallback(
     async (silent: boolean = false) => {
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -439,13 +432,12 @@ export const App: React.FC = () => {
 
       setIsCheckingUpdate(true);
       try {
-        const info = await checkForAppUpdate(APP_VERSION, APP_VERSION_CODE);
+        const info = await checkForAppUpdate();
         setUpdateInfo(info);
         if (info.hasUpdate) {
-          showToast(`🎉 অ্যাপের নতুন আপডেট (v${toBengaliNum(info.latestVersion)}) এসেছে!`);
-          setIsUpdateModalOpen(true);
-          if (silent && isAutoUpdateEnabled() && isNativeAndroidApk()) {
-            triggerApkUpdateDownload(info.apkDownloadUrl);
+          if (!silent || !wasVersionDownloadedInSession(info.latestVersionCode)) {
+            showToast(`🎉 নতুন আপডেট (v${toBengaliNum(info.latestVersion)}) এসেছে!`);
+            setIsUpdateModalOpen(true);
           }
         } else if (!silent) {
           showToast(`✓ আপনার অ্যাপটি সর্বশেষ ভার্সনে (v${toBengaliNum(info.currentVersion)}) আছে!`);
@@ -456,6 +448,24 @@ export const App: React.FC = () => {
     },
     [showToast]
   );
+
+  // Check for update on launch AND when returning to foreground
+  useEffect(() => {
+    const interval = setInterval(() => setNowTick(Date.now()), 60_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        setNowTick(Date.now());
+        if (navigator.onLine && isAutoUpdateEnabled()) {
+          handleCheckForUpdate(true);
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [handleCheckForUpdate]);
 
   useEffect(() => {
     if (isOnline && autoUpdateEnabled) {
@@ -483,7 +493,6 @@ export const App: React.FC = () => {
 
     const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
       isSessionCancelled = false;
-      setCurrentUser(user);
 
       if (unsubscribeCustomers) {
         unsubscribeCustomers();
@@ -491,16 +500,18 @@ export const App: React.FC = () => {
       }
 
       if (user) {
+        setCurrentUser(user);
         const cleanEmail = getCleanUserEmail(user);
         const scopeKey = getUserScopeKey(user);
+        setPersistedActiveScopeKey(scopeKey);
 
         if (cleanEmail) {
           recordSavedGmailAccount(cleanEmail);
           recordUserLinkedUid(cleanEmail, user.uid);
         }
 
-        let userLocalData = loadLocalData(user);
-        const guestData = loadLocalData(null);
+        let userLocalData = readLocalCustomersForScopeSync(scopeKey);
+        const guestData = readLocalCustomersForScopeSync('guest');
         if (userLocalData.length === 0 && guestData.length > 0) {
           userLocalData = mergeCustomerLists(userLocalData, guestData);
           saveToLocalStorage(userLocalData, user);
@@ -549,7 +560,7 @@ export const App: React.FC = () => {
                 }
               });
 
-              const localList = loadLocalData(user);
+              const localList = readLocalCustomersForScopeSync(scopeKey);
               const currentQueue = loadPendingSyncQueue(scopeKey);
 
               if (cloudCustomers.length > 0 || currentQueue.length > 0) {
@@ -603,7 +614,11 @@ export const App: React.FC = () => {
           attachUserSnapshot();
         }
       } else {
-        const local = loadLocalData(null);
+        await auth.authStateReady();
+        if (auth.currentUser) return;
+        setCurrentUser(null);
+        setPersistedActiveScopeKey('guest');
+        const local = readLocalCustomersForScopeSync('guest');
         setCustomers(local);
         setPendingQueue(loadPendingSyncQueue('guest'));
       }
@@ -614,7 +629,7 @@ export const App: React.FC = () => {
       unsubscribeAuth();
       if (unsubscribeCustomers) unsubscribeCustomers();
     };
-  }, [flushOfflineQueue, loadLocalData, saveToLocalStorage]);
+  }, [flushOfflineQueue, saveToLocalStorage]);
 
   // Filtered customers for CustomersView (recomputed automatically on nowTick)
   const filteredCustomers = useMemo(() => {
@@ -642,7 +657,7 @@ export const App: React.FC = () => {
     });
   }, [customers, searchQuery, dateFilter, statusFilter, nowTick]);
 
-  // Unique due dates for dropdown
+  // Unique due dates for filter modal
   const availableDates = useMemo(() => {
     const dateSet = new Set<number>();
     customers.forEach((c) => {
@@ -656,7 +671,7 @@ export const App: React.FC = () => {
     return Array.from(dateSet).sort((a, b) => a - b);
   }, [customers]);
 
-  // Unpaid count (recomputed automatically on nowTick)
+  // Unpaid count
   const unpaidCount = useMemo(() => {
     const now = new Date(nowTick);
     return customers.filter((c) => !isCustomerPaidThisMonth(c, now)).length;
@@ -693,13 +708,13 @@ export const App: React.FC = () => {
     document.body.removeChild(temp);
   };
 
-  // Customer Save (Add / Edit) — Clears any prior delete tombstone and syncs
+  // Customer Save (Add / Edit)
   const handleSaveCustomer = (customer: Customer, isEdit: boolean) => {
     const normalizedCustomer: Customer = {
       ...customer,
       id: sanitizeFirestoreDocId(customer.id),
     };
-    const scopeKey = getUserScopeKey(auth.currentUser || currentUser);
+    const scopeKey = resolveActiveScopeKey();
     clearCustomerDeletedTombstone(normalizedCustomer.id, normalizedCustomer.sms, scopeKey);
 
     setCustomers((prev) => {
@@ -772,15 +787,13 @@ export const App: React.FC = () => {
       okText: 'মুছে ফেলুন',
       onOk: () => {
         const activeUser = auth.currentUser || currentUser;
-        const scopeKey = getUserScopeKey(activeUser);
+        const scopeKey = resolveActiveScopeKey(activeUser);
         const targetRawId = String(c.id);
         const targetSafeId = sanitizeFirestoreDocId(c.id);
         const targetSms = String(c.sms || '').trim();
 
-        // 1. Record permanent tombstone so cloud/vault snapshots never resurrect this customer
         recordCustomerDeletedTombstone(targetRawId, targetSms, scopeKey);
 
-        // 2. Functional state update (never stale!)
         setCustomers((prev) => {
           const nextList = prev.filter((item) => {
             if (String(item.id) === targetRawId) return false;
@@ -792,7 +805,6 @@ export const App: React.FC = () => {
           return nextList;
         });
 
-        // 3. Queue delete mutation for offline durability AND execute immediately if online
         const deleteTs = Date.now();
         queueMutation({
           id: targetRawId,
@@ -827,7 +839,7 @@ export const App: React.FC = () => {
   // Import customers from Manual Backup (.json)
   const handleImportCustomers = async (importedList: Customer[], mode: 'merge' | 'replace') => {
     const activeUser = auth.currentUser || currentUser;
-    const scopeKey = getUserScopeKey(activeUser);
+    const scopeKey = resolveActiveScopeKey(activeUser);
     const sanitizedImports = importedList.map((c) => ({
       ...c,
       id: sanitizeFirestoreDocId(c.id),
@@ -885,7 +897,7 @@ export const App: React.FC = () => {
     }
   };
 
-  // Single Unified Google Login (Works identically on Android APK & Web with exact same UID)
+  // Single Unified Google Login
   const handleGoogleLogin = async () => {
     try {
       if (hasNativeAndroidGooglePicker()) {
@@ -927,6 +939,7 @@ export const App: React.FC = () => {
 
   const handleLogout = async () => {
     try {
+      setPersistedActiveScopeKey('guest');
       setCustomers([]);
       setPendingQueue([]);
       await signOut(auth);
@@ -1002,7 +1015,6 @@ export const App: React.FC = () => {
             customers={customers}
             onSelectCustomer={(c) => setSelectedCustomerForAction(c)}
             onCopyText={handleCopyText}
-            onShowToast={showToast}
             availableDates={availableDates}
           />
         )}
