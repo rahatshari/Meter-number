@@ -84,6 +84,13 @@ if (fs.existsSync(buildGradlePath)) {
     );
   }
 
+  if (!gradleContent.includes('play-services-auth')) {
+    gradleContent = gradleContent.replace(
+      /implementation\s+"androidx\.core:core-splashscreen:[^"]+"/,
+      '$&\n    implementation "com.google.android.gms:play-services-auth:21.2.0"'
+    );
+  }
+
   fs.writeFileSync(buildGradlePath, gradleContent, 'utf8');
   console.log(`✅ Updated build.gradle with versionName="${versionName}", versionCode=${versionCode} & same-signature signingConfig.`);
 }

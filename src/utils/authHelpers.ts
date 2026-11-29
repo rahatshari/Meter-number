@@ -1,11 +1,14 @@
 import {
   Auth,
   UserCredential,
+  GoogleAuthProvider,
+  signInWithCredential,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   updateProfile,
 } from 'firebase/auth';
 import { Customer } from '../types';
+import { compareCycleKeys } from './bengali';
 
 const SAVED_EMAILS_KEY = 'biddut_bill_user_saved_gmails';
 
@@ -215,7 +218,7 @@ export function mergeCustomerLists(primary: Customer[], secondary: Customer[]): 
         group: cur.group || cand.group || '',
         lastPaidMonth:
           cur.lastPaidMonth && cand.lastPaidMonth
-            ? cur.lastPaidMonth >= cand.lastPaidMonth
+            ? compareCycleKeys(cur.lastPaidMonth, cand.lastPaidMonth) >= 0
               ? cur.lastPaidMonth
               : cand.lastPaidMonth
             : cur.lastPaidMonth || cand.lastPaidMonth || '',
@@ -243,7 +246,7 @@ export function getSavedGmailAccounts(): string[] {
       return Array.from(
         new Set(
           parsed
-            .map((e) => normalizeGmailInput(String(e)).replace(/\+biddut(\d*)@/i, '@'))
+            .map((e) => normalizeGmailInput(String(e)).replace(/\+biddut([a-z0-9_]*)@/i, '@'))
             .filter((e) => Boolean(e) && e.includes('@'))
         )
       );
@@ -259,7 +262,7 @@ export function getSavedGmailAccounts(): string[] {
  */
 export function recordSavedGmailAccount(email: string): void {
   if (typeof localStorage === 'undefined') return;
-  const clean = normalizeGmailInput(email).replace(/\+biddut(\d*)@/i, '@');
+  const clean = normalizeGmailInput(email).replace(/\+biddut([a-z0-9_]*)@/i, '@');
   if (!clean || !clean.includes('@')) return;
 
   try {
@@ -276,7 +279,7 @@ export function recordSavedGmailAccount(email: string): void {
  */
 export function removeSavedGmailAccount(email: string): string[] {
   if (typeof localStorage === 'undefined') return [];
-  const clean = normalizeGmailInput(email).replace(/\+biddut(\d*)@/i, '@');
+  const clean = normalizeGmailInput(email).replace(/\+biddut([a-z0-9_]*)@/i, '@');
   try {
     const current = getSavedGmailAccounts();
     const updated = current.filter((e) => e !== clean);
@@ -289,10 +292,10 @@ export function removeSavedGmailAccount(email: string): string[] {
 
 /**
  * Derives a consistent, secure application-salted password for an email address.
- * Used when signing in via the in-app Google Account Chooser fallback.
+ * Used only for legacy account migration / fallback.
  */
 export async function deriveAppPasswordForEmail(email: string): Promise<string> {
-  const normEmail = normalizeGmailInput(email).replace(/\+biddut(\d*)@/i, '@');
+  const normEmail = normalizeGmailInput(email).replace(/\+biddut([a-z0-9_]*)@/i, '@');
   const encoder = new TextEncoder();
   const data = encoder.encode(`biddut_bill_2026_salt_${normEmail}`);
 
@@ -319,19 +322,109 @@ export interface LoginResult {
 }
 
 /**
- * Returns true if running inside the installed Android APK with Native Android Google Account Picker support.
+ * Returns true if running inside the installed Android APK with Native Android Google Sign-In support.
  */
 export function hasNativeAndroidGooglePicker(): boolean {
   if (typeof window === 'undefined') return false;
   return (
+    typeof window.AndroidApkUpdater?.signInWithGoogle === 'function' ||
+    typeof window.AndroidNativeAuth?.signInWithGoogle === 'function' ||
     typeof window.AndroidApkUpdater?.pickGoogleAccount === 'function' ||
     typeof window.AndroidNativeAuth?.pickGoogleAccount === 'function'
   );
 }
 
 /**
- * Opens the Native Android OS Google Account Picker dialog (AccountManager.newChooseAccountIntent)
- * showing all Gmail ("com.google") accounts signed into the user's phone, and resolves with the selected Gmail.
+ * Signs into Firebase Auth on Android APK using the native GoogleSignInClient ID Token
+ * (producing the exact same Firebase `google.com` UID as Web Google Sign-In!).
+ * Falls back gracefully to legacy email picker only on older APK builds without `idToken`.
+ */
+export function signInWithNativeAndroidGoogle(auth: Auth): Promise<LoginResult> {
+  return new Promise((resolve, reject) => {
+    const signInFn =
+      window.AndroidApkUpdater?.signInWithGoogle?.bind(window.AndroidApkUpdater) ||
+      window.AndroidNativeAuth?.signInWithGoogle?.bind(window.AndroidNativeAuth) ||
+      window.AndroidApkUpdater?.pickGoogleAccount?.bind(window.AndroidApkUpdater) ||
+      window.AndroidNativeAuth?.pickGoogleAccount?.bind(window.AndroidNativeAuth);
+
+    if (!signInFn) {
+      const err = new Error('Native Google Sign-In not available');
+      (err as any).code = 'auth/native-picker-unavailable';
+      reject(err);
+      return;
+    }
+
+    const cleanup = () => {
+      delete window.__onNativeGoogleSignInSuccess;
+      delete window.__onNativeGoogleAccountPicked;
+      delete window.__onNativeGoogleAccountCancelled;
+      delete window.__onNativeGoogleAccountError;
+    };
+
+    window.__onNativeGoogleSignInSuccess = async (idToken: string, email: string) => {
+      cleanup();
+      try {
+        const googleCred = GoogleAuthProvider.credential(idToken);
+        const userCred = await signInWithCredential(auth, googleCred);
+        const resolvedEmail =
+          getCleanUserEmail(userCred.user) ||
+          normalizeGmailInput(email).replace(/\+biddut([a-z0-9_]*)@/i, '@');
+        if (resolvedEmail) {
+          recordSavedGmailAccount(resolvedEmail);
+          recordUserLinkedUid(resolvedEmail, userCred.user.uid);
+        }
+        resolve({
+          credential: userCred,
+          isNewUser: false,
+          resolvedEmail,
+        });
+      } catch (credErr) {
+        reject(credErr);
+      }
+    };
+
+    window.__onNativeGoogleAccountPicked = async (email: string) => {
+      cleanup();
+      const clean = normalizeGmailInput(email).replace(/\+biddut([a-z0-9_]*)@/i, '@');
+      if (!clean || !clean.includes('@')) {
+        const err = new Error('সঠিক Gmail অ্যাকাউন্ট পাওয়া যায়নি');
+        (err as any).code = 'auth/invalid-email';
+        reject(err);
+        return;
+      }
+      try {
+        const legacyRes = await loginWithJustEmail(auth, clean);
+        resolve(legacyRes);
+      } catch (legacyErr) {
+        reject(legacyErr);
+      }
+    };
+
+    window.__onNativeGoogleAccountCancelled = () => {
+      cleanup();
+      const err = new Error('লগইন উইন্ডো বন্ধ করা হয়েছে');
+      (err as any).code = 'auth/popup-closed-by-user';
+      reject(err);
+    };
+
+    window.__onNativeGoogleAccountError = (errorMsg: string) => {
+      cleanup();
+      const err = new Error(errorMsg || 'Google Sign-In চালু করা যায়নি');
+      (err as any).code = 'auth/native-picker-error';
+      reject(err);
+    };
+
+    try {
+      signInFn();
+    } catch (e: any) {
+      cleanup();
+      reject(e);
+    }
+  });
+}
+
+/**
+ * Legacy helper retained for unit test & older APK compatibility.
  */
 export function pickNativeAndroidGoogleAccount(): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -354,7 +447,7 @@ export function pickNativeAndroidGoogleAccount(): Promise<string> {
 
     window.__onNativeGoogleAccountPicked = (email: string) => {
       cleanup();
-      const clean = normalizeGmailInput(email).replace(/\+biddut(\d*)@/i, '@');
+      const clean = normalizeGmailInput(email).replace(/\+biddut([a-z0-9_]*)@/i, '@');
       if (clean && clean.includes('@')) {
         resolve(clean);
       } else {
@@ -395,7 +488,7 @@ export async function signInWithStandardEmailPassword(
   email: string,
   password: string
 ): Promise<LoginResult> {
-  const cleanEmail = normalizeGmailInput(email).replace(/\+biddut(\d*)@/i, '@');
+  const cleanEmail = normalizeGmailInput(email).replace(/\+biddut([a-z0-9_]*)@/i, '@');
   if (!cleanEmail || !cleanEmail.includes('@')) {
     const invalidErr = new Error('সঠিক Gmail ঠিকানা লিখুন');
     (invalidErr as any).code = 'auth/invalid-email';
@@ -430,7 +523,7 @@ export async function registerWithStandardEmailPassword(
   password: string,
   displayName?: string
 ): Promise<LoginResult> {
-  const cleanEmail = normalizeGmailInput(email).replace(/\+biddut(\d*)@/i, '@');
+  const cleanEmail = normalizeGmailInput(email).replace(/\+biddut([a-z0-9_]*)@/i, '@');
   if (!cleanEmail || !cleanEmail.includes('@')) {
     const invalidErr = new Error('সঠিক Gmail ঠিকানা লিখুন');
     (invalidErr as any).code = 'auth/invalid-email';
@@ -497,7 +590,7 @@ export async function loginWithJustEmail(
   email: string,
   customPassword?: string
 ): Promise<LoginResult> {
-  const cleanEmail = normalizeGmailInput(email).replace(/\+biddut(\d*)@/i, '@');
+  const cleanEmail = normalizeGmailInput(email).replace(/\+biddut([a-z0-9_]*)@/i, '@');
   if (!cleanEmail || !cleanEmail.includes('@')) {
     const invalidErr = new Error('সঠিক Gmail ঠিকানা লিখুন');
     (invalidErr as any).code = 'auth/invalid-email';

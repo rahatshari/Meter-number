@@ -71,9 +71,10 @@ export function normalizeDocToCustomer(
 
 export function buildUserCustomerPayload(c: Customer, userId: string) {
   const custId = sanitizeFirestoreDocId(c.id);
+  const safeName = String(c.name || c.sms || c.mobile || 'গ্রাহক').trim().slice(0, 100);
   return {
     id: custId,
-    name: String(c.name || '').slice(0, 100),
+    name: safeName || 'গ্রাহক',
     father: String(c.father || '').slice(0, 100),
     mother: String(c.mother || '').slice(0, 100),
     address: String(c.address || '').slice(0, 200),
@@ -645,4 +646,162 @@ export async function unifyWithSiblingMethod(
 
 export function normalizeAuthUserEmail(email: string): string {
   return normalizeGmailInput(email).replace(/\+biddut([a-z0-9_]*)@/i, '@');
+}
+
+/**
+ * Hydrates & unifies all cloud data for a signed-in Google user into their canonical
+ * `users/{user.uid}/customers` collection:
+ * 1. Reads `users/{user.uid}/customers` from both `db` and `legacyDefaultDb`.
+ * 2. Reads any existing `/user_vaults/{user.uid}` -> `/vaults/{vaultId}/customers` if present.
+ * 3. Silently checks (once per Gmail+UID) if any legacy derived-password sibling account
+ *    (`email`, `email+biddut`, `email+biddut_google`) had customers saved previously and merges them in.
+ * 4. Writes all unified records back to `users/{user.uid}/customers` so Web & Android APK always match 100%.
+ */
+export async function hydrateAndUnifyGoogleAccountData(
+  primaryDb: Firestore,
+  legacyDefaultDb: Firestore,
+  user: User,
+  localCustomers: Customer[] = []
+): Promise<Customer[]> {
+  const cleanEmail = getCleanUserEmail(user);
+
+  // 1. Read user's own buckets on primary & legacy DB
+  const primaryList = await readUserBucketCustomers(primaryDb, user.uid);
+  const legacyList =
+    legacyDefaultDb && legacyDefaultDb !== primaryDb
+      ? await readUserBucketCustomers(legacyDefaultDb, user.uid)
+      : [];
+
+  let merged = mergeCustomerLists(primaryList, legacyList);
+
+  // 2. Best-effort check if user had any records in /user_vaults or /vaults/{user.uid}
+  try {
+    const candidateVaultIds = new Set<string>([user.uid]);
+    if (cleanEmail) {
+      const savedVId = getSavedVaultIdForEmail(cleanEmail);
+      if (savedVId) candidateVaultIds.add(savedVId);
+    }
+    try {
+      const uvSnap = await getDoc(doc(primaryDb, 'user_vaults', user.uid));
+      const ptrId = uvSnap.data()?.vaultId;
+      if (typeof ptrId === 'string' && ptrId) candidateVaultIds.add(ptrId);
+    } catch {
+      // ignore if rules don't expose user_vaults
+    }
+
+    for (const vId of candidateVaultIds) {
+      const vData = await readVaultCustomersMap(primaryDb, vId, user.uid);
+      if (vData.list.length > 0) {
+        merged = mergeCustomerLists(merged, vData.list);
+      }
+    }
+  } catch {
+    // ignore optional vault read
+  }
+
+  // 3. One-time silent migration from any old derived-password sibling account (`only_gmail`)
+  if (cleanEmail && cleanEmail.includes('@')) {
+    const migrationFlagKey = `biddut_google_unified_${cleanEmail.replace(/[^a-z0-9]/g, '_')}_${user.uid}`;
+    let alreadyMigrated = false;
+    try {
+      alreadyMigrated = localStorage.getItem(migrationFlagKey) === '1';
+    } catch {
+      // ignore
+    }
+
+    if (!alreadyMigrated) {
+      const dbId =
+        firebaseConfig.firestoreDatabaseId &&
+        firebaseConfig.firestoreDatabaseId !== '(default)'
+          ? firebaseConfig.firestoreDatabaseId
+          : undefined;
+
+      let secondaryApp: FirebaseApp | null = null;
+      try {
+        secondaryApp = initializeApp(firebaseConfig, `biddut_mig_${Date.now()}`);
+        const secondaryAuth = getAuth(secondaryApp);
+        const secondaryDb = dbId ? getFirestore(secondaryApp, dbId) : getFirestore(secondaryApp);
+        const secondaryLegacyDb = getFirestore(secondaryApp);
+
+        const derivedPw = await deriveAppPasswordForEmail(cleanEmail);
+        const [localPart, domainPart] = cleanEmail.split('@');
+        const candidates = [
+          cleanEmail,
+          `${localPart}+biddut@${domainPart}`,
+          `${localPart}+biddut_google@${domainPart}`,
+        ];
+
+        for (const candEmail of candidates) {
+          try {
+            const res = await signInWithEmailAndPassword(secondaryAuth, candEmail, derivedPw);
+            if (res.user && res.user.uid !== user.uid) {
+              recordUserLinkedUid(cleanEmail, res.user.uid);
+              const sibPrimary = await readUserBucketCustomers(secondaryDb, res.user.uid);
+              const sibLegacy = await readUserBucketCustomers(secondaryLegacyDb, res.user.uid);
+              merged = mergeCustomerLists(merged, sibPrimary);
+              merged = mergeCustomerLists(merged, sibLegacy);
+              try {
+                const sibVault = await readVaultCustomersMap(
+                  secondaryDb,
+                  res.user.uid,
+                  res.user.uid
+                );
+                if (sibVault.list.length > 0) {
+                  merged = mergeCustomerLists(merged, sibVault.list);
+                }
+              } catch {
+                // ignore
+              }
+            }
+            await signOut(secondaryAuth).catch(() => {});
+          } catch {
+            // candidate alias does not use derived password; continue
+          }
+        }
+
+        try {
+          localStorage.setItem(migrationFlagKey, '1');
+        } catch {
+          // ignore
+        }
+      } catch {
+        // ignore migration error
+      } finally {
+        if (secondaryApp) {
+          await deleteApp(secondaryApp).catch(() => {});
+        }
+      }
+    }
+  }
+
+  // 4. Merge local customers belonging to this user scope if any
+  if (localCustomers.length > 0) {
+    merged = mergeCustomerLists(merged, localCustomers);
+  }
+
+  // 5. Persist any missing/updated records into canonical `users/{user.uid}/customers` on primaryDb
+  const primaryIdSet = new Set(primaryList.map((c) => sanitizeFirestoreDocId(c.id)));
+  const primaryById = new Map(primaryList.map((c) => [sanitizeFirestoreDocId(c.id), c]));
+
+  const writes: Promise<unknown>[] = [];
+  for (const c of merged) {
+    const cid = sanitizeFirestoreDocId(c.id);
+    const prev = primaryById.get(cid);
+    const needsWrite =
+      !primaryIdSet.has(cid) ||
+      (prev && prev.lastPaidMonth !== c.lastPaidMonth);
+
+    if (needsWrite) {
+      const payload = buildUserCustomerPayload(c, user.uid);
+      writes.push(
+        setDoc(doc(primaryDb, 'users', user.uid, 'customers', cid), payload).catch(() => {})
+      );
+    }
+  }
+
+  if (writes.length > 0) {
+    await Promise.allSettled(writes);
+  }
+
+  return merged;
 }

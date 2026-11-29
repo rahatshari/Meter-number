@@ -15,11 +15,13 @@ declare global {
     AndroidApkUpdater?: {
       isNativeApk?: () => boolean;
       downloadAndInstall?: (apkUrl: string) => void;
+      signInWithGoogle?: () => void;
       pickGoogleAccount?: () => void;
       saveBackupToGoogleDrive?: (jsonContent: string, fileName: string) => void;
     };
     AndroidNativeAuth?: {
       isNativeApk?: () => boolean;
+      signInWithGoogle?: () => void;
       pickGoogleAccount?: () => void;
       saveBackupToGoogleDrive?: (jsonContent: string, fileName: string) => void;
     };
@@ -28,6 +30,7 @@ declare global {
       status: 'downloading' | 'installing' | 'done' | 'error',
       errorMsg?: string
     ) => void;
+    __onNativeGoogleSignInSuccess?: (idToken: string, email: string) => void;
     __onNativeGoogleAccountPicked?: (email: string) => void;
     __onNativeGoogleAccountCancelled?: () => void;
     __onNativeGoogleAccountError?: (errorMsg: string) => void;
