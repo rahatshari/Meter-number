@@ -1,6 +1,7 @@
 package com.rahatshari.meternumber;
 
 import android.app.Activity;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -8,13 +9,16 @@ import android.content.pm.PackageInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Message;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.widget.Toast;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebChromeClient;
@@ -28,12 +32,15 @@ import com.google.android.gms.tasks.Task;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 
 public class MainActivity extends BridgeActivity {
     private static final int RC_GOOGLE_SIGN_IN = 9001;
     private static final int RC_INSTALL_UNKNOWN_APPS = 9002;
+    private static final int RC_CREATE_BACKUP_JSON = 9003;
     private static final String WEB_CLIENT_ID = "642666694691-7jdcvl05jek4drlr0is8ft79immhsrrq.apps.googleusercontent.com";
     private static final String FALLBACK_LATEST_APK_URL = "https://github.com/rahatshari/Meter-number/releases/latest/download/Biddut-Bill-latest.apk";
     private static final String PREFS_NAME = "biddut_apk_updater_prefs";
@@ -42,6 +49,8 @@ public class MainActivity extends BridgeActivity {
     private WebView appWebView;
     private GoogleSignInClient googleSignInClient;
     private File pendingInstallApkFile;
+    private byte[] pendingBackupJsonBytes;
+    private String pendingBackupFileName;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -152,6 +161,32 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == RC_CREATE_BACKUP_JSON) {
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null && pendingBackupJsonBytes != null) {
+                OutputStream os = null;
+                try {
+                    os = getContentResolver().openOutputStream(data.getData());
+                    if (os != null) {
+                        os.write(pendingBackupJsonBytes);
+                        os.flush();
+                    }
+                    String savedName = pendingBackupFileName != null ? pendingBackupFileName : "Biddut_Bill_Backup.json";
+                    notifyJsJsonBackupResult(true, savedName, "");
+                    Toast.makeText(this, "✅ ব্যাকআপ ফাইল ফোনে সেভ হয়েছে: " + savedName, Toast.LENGTH_LONG).show();
+                } catch (Exception e) {
+                    notifyJsJsonBackupResult(false, "", e.getMessage());
+                } finally {
+                    try { if (os != null) os.close(); } catch (Exception ignored) {}
+                    pendingBackupJsonBytes = null;
+                    pendingBackupFileName = null;
+                }
+            } else {
+                pendingBackupJsonBytes = null;
+                pendingBackupFileName = null;
+            }
+            return;
+        }
+
         if (requestCode == RC_INSTALL_UNKNOWN_APPS) {
             if (pendingInstallApkFile != null && pendingInstallApkFile.exists()) {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls()) {
@@ -462,6 +497,114 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
+    private void notifyJsJsonBackupResult(final boolean success, final String fileName, final String errorMsg) {
+        if (appWebView == null) return;
+        final String safeFile = fileName == null ? "" : fileName.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ");
+        final String safeErr = errorMsg == null ? "" : errorMsg.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ");
+        appWebView.post(() -> {
+            try {
+                appWebView.evaluateJavascript(
+                    "if(window.__onJsonBackupSaved){window.__onJsonBackupSaved(" + success + ",'" + safeFile + "','" + safeErr + "');}",
+                    null
+                );
+            } catch (Exception ignored) {}
+        });
+    }
+
+    private void saveJsonBackupToPhoneDownloads(final String jsonContent, final String fileName) {
+        new Thread(() -> {
+            final String safeName = (fileName == null || fileName.trim().isEmpty())
+                ? "Biddut_Bill_Backup.json"
+                : fileName.trim().replaceAll("[^a-zA-Z0-9._\\-]", "_");
+            final byte[] bytes = (jsonContent == null ? "{}" : jsonContent).getBytes(StandardCharsets.UTF_8);
+
+            // 1. Android 10+ (API 29+): Save directly to phone's Downloads folder via MediaStore (zero permission required!)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                OutputStream os = null;
+                Uri itemUri = null;
+                try {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
+                    values.put(MediaStore.Downloads.MIME_TYPE, "application/json");
+                    values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    values.put(MediaStore.Downloads.IS_PENDING, 1);
+
+                    itemUri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (itemUri == null) {
+                        throw new Exception("MediaStore insert returned null");
+                    }
+
+                    os = getContentResolver().openOutputStream(itemUri);
+                    if (os == null) {
+                        throw new Exception("OutputStream null");
+                    }
+                    os.write(bytes);
+                    os.flush();
+                    os.close();
+                    os = null;
+
+                    ContentValues doneValues = new ContentValues();
+                    doneValues.put(MediaStore.Downloads.IS_PENDING, 0);
+                    getContentResolver().update(itemUri, doneValues, null, null);
+
+                    notifyJsJsonBackupResult(true, safeName, "");
+                    runOnUiThread(() ->
+                        Toast.makeText(MainActivity.this, "✅ Downloads ফোল্ডারে সেভ হয়েছে: " + safeName, Toast.LENGTH_LONG).show()
+                    );
+                    return;
+                } catch (Exception e) {
+                    try { if (os != null) os.close(); } catch (Exception ignored) {}
+                    if (itemUri != null) {
+                        try { getContentResolver().delete(itemUri, null, null); } catch (Exception ignored) {}
+                    }
+                }
+            } else {
+                // 2. Android 7-9: Try public Downloads directory first
+                FileOutputStream fos = null;
+                try {
+                    File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                    if (!downloadsDir.exists()) {
+                        downloadsDir.mkdirs();
+                    }
+                    File outFile = new File(downloadsDir, safeName);
+                    if (outFile.exists()) {
+                        String base = safeName.endsWith(".json") ? safeName.substring(0, safeName.length() - 5) : safeName;
+                        outFile = new File(downloadsDir, base + "_" + (System.currentTimeMillis() % 10000) + ".json");
+                    }
+                    fos = new FileOutputStream(outFile);
+                    fos.write(bytes);
+                    fos.flush();
+                    fos.close();
+                    fos = null;
+
+                    final String finalName = outFile.getName();
+                    notifyJsJsonBackupResult(true, finalName, "");
+                    runOnUiThread(() ->
+                        Toast.makeText(MainActivity.this, "✅ Downloads ফোল্ডারে সেভ হয়েছে: " + finalName, Toast.LENGTH_LONG).show()
+                    );
+                    return;
+                } catch (Exception ignored) {
+                    try { if (fos != null) fos.close(); } catch (Exception ignoredClose) {}
+                }
+            }
+
+            // 3. Universal Fallback: Open Android native "Save File" picker (Storage Access Framework)
+            runOnUiThread(() -> {
+                try {
+                    pendingBackupJsonBytes = bytes;
+                    pendingBackupFileName = safeName;
+                    Intent createIntent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    createIntent.addCategory(Intent.CATEGORY_OPENABLE);
+                    createIntent.setType("application/json");
+                    createIntent.putExtra(Intent.EXTRA_TITLE, safeName);
+                    startActivityForResult(createIntent, RC_CREATE_BACKUP_JSON);
+                } catch (Exception e) {
+                    notifyJsJsonBackupResult(false, "", e.getMessage());
+                }
+            });
+        }).start();
+    }
+
     public class AndroidApkUpdater {
         @JavascriptInterface
         public boolean isNativeApk() {
@@ -486,6 +629,11 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void pickGoogleAccount() {
             startNativeGoogleSignIn();
+        }
+
+        @JavascriptInterface
+        public void downloadJsonBackupToPhone(String jsonContent, String fileName) {
+            saveJsonBackupToPhoneDownloads(jsonContent, fileName);
         }
 
         @JavascriptInterface

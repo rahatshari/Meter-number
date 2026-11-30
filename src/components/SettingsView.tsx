@@ -102,6 +102,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) handleFile(file);
+    e.target.value = '';
   };
 
   const executeImport = async () => {
@@ -134,15 +135,60 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleExportJSON = () => {
-    const data = { customers, groups: [] };
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `বিদ্যুৎ_বিল_ব্যাকআপ_${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    onShowToast('ম্যানুয়াল ব্যাকআপ ফাইল ডাউনলোড হয়েছে!');
+    const now = new Date();
+    const datePart = now.toISOString().slice(0, 10);
+    const timePart = `${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
+    const fileName = `Biddut_Bill_Backup_${datePart}_${timePart}.json`;
+    const jsonString = JSON.stringify(
+      {
+        app: 'বিদ্যুৎ বিল',
+        exportedAt: now.toISOString(),
+        totalCustomers: customers.length,
+        customers,
+        groups: [],
+      },
+      null,
+      2
+    );
+
+    // 1. Inside Android APK: Save directly into phone's Downloads folder via native MediaStore
+    if (typeof window !== 'undefined' && typeof window.AndroidApkUpdater?.downloadJsonBackupToPhone === 'function') {
+      window.__onJsonBackupSaved = (success, savedName, err) => {
+        if (success) {
+          onShowToast(`✅ ফোনের Downloads ফোল্ডারে সেভ হয়েছে (${savedName})!`);
+        } else {
+          onShowToast(err ? `ব্যাকআপ সেভ ত্রুটি: ${err}` : 'ফাইল সেভ করা যায়নি');
+        }
+      };
+      window.AndroidApkUpdater.downloadJsonBackupToPhone(jsonString, fileName);
+      return;
+    }
+
+    // 2. Fallback for older APK builds without downloadJsonBackupToPhone
+    if (typeof window !== 'undefined' && typeof window.AndroidApkUpdater?.saveBackupToGoogleDrive === 'function') {
+      window.AndroidApkUpdater.saveBackupToGoogleDrive(jsonString, fileName);
+      onShowToast('📂 ব্যাকআপ ফাইল সেভ করতে ফোল্ডার বা অ্যাপ সিলেক্ট করুন');
+      return;
+    }
+
+    // 3. Mobile & Desktop Web Browsers: Append anchor to DOM and delay revokeObjectURL so mobile download manager completes
+    try {
+      const blob = new Blob([jsonString], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        if (a.parentNode) a.parentNode.removeChild(a);
+        URL.revokeObjectURL(url);
+      }, 10000);
+      onShowToast(`✅ ব্যাকআপ ডাউনলোড শুরু হয়েছে (${fileName})!`);
+    } catch {
+      onShowToast('ডাউনলোড শুরু করা যায়নি, আবার চেষ্টা করুন');
+    }
   };
 
   const handleGoogleSignInClick = async () => {
@@ -494,7 +540,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".json"
+          accept=".json,application/json,text/plain"
           style={{ display: 'none' }}
           onChange={handleFileChange}
         />

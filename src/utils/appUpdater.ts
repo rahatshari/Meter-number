@@ -17,6 +17,7 @@ declare global {
       getInstalledVersionName?: () => string;
       getInstalledVersionCode?: () => number;
       downloadAndInstall?: (apkUrl: string) => void;
+      downloadJsonBackupToPhone?: (jsonContent: string, fileName: string) => void;
       signInWithGoogle?: () => void;
       pickGoogleAccount?: () => void;
       saveBackupToGoogleDrive?: (jsonContent: string, fileName: string) => void;
@@ -25,6 +26,7 @@ declare global {
       isNativeApk?: () => boolean;
       getInstalledVersionName?: () => string;
       getInstalledVersionCode?: () => number;
+      downloadJsonBackupToPhone?: (jsonContent: string, fileName: string) => void;
       signInWithGoogle?: () => void;
       pickGoogleAccount?: () => void;
       saveBackupToGoogleDrive?: (jsonContent: string, fileName: string) => void;
@@ -34,6 +36,7 @@ declare global {
       status: 'downloading' | 'installing' | 'done' | 'error',
       errorMsg?: string
     ) => void;
+    __onJsonBackupSaved?: (success: boolean, fileName: string, errorMsg?: string) => void;
     __onNativeGoogleSignInSuccess?: (idToken: string, email: string) => void;
     __onNativeGoogleAccountPicked?: (email: string) => void;
     __onNativeGoogleAccountCancelled?: () => void;
